@@ -1,0 +1,83 @@
+import os, datetime
+from biomni.agent import A1
+from langchain_openai import ChatOpenAI
+from langchain_core.messages import HumanMessage, SystemMessage
+
+# llm = ChatOpenAI(
+#     model="gpt-4o-mini",
+#     temperature=0,
+#     api_key=os.getenv("OPENAI_API_KEY"),
+#     base_url=os.getenv("OPENAI_BASE_URL"),
+# )
+
+# resp = llm.invoke([
+#     SystemMessage(content="You are concise."),
+#     HumanMessage(content="Summarize DNA replication in 10 words.")
+# ])
+
+agent = A1(
+    path="biomni_data_test/",
+    llm="gpt-4o-mini",
+    api_key=os.getenv("OPENAI_API_KEY"),
+    base_url=os.getenv("OPENAI_BASE_URL"),
+    temperature=0.0,
+    # enable_rag=False,
+    # rag_vb="data/db/chroma_langchain_OpenAI_text3_db_0928",
+)
+
+current_datetime = datetime.datetime.now().strftime("%Y%m%d_%H%M")
+base_path = '/home/bingxing2/ailab/raojiyong/datasets/SC_data'
+log = agent.go(
+    f"""
+Preprocessing the spatial transcriptomics dataset (human dorsolateral prefrontal cortex) at [{base_path}/DLPFC151676.h5ad] for downstream clustering with MAXIMAL data retention.
+
+Goal:
+- Preprocessing the raw data, and save as DLPFC151676_process_{current_datetime}.h5ad
+- Run clustering for evaluation on preprocessed data
+
+Tools:
+- Must call tool: spatial_transcriptomics
+
+End-to-End Evaluation (if tool is unavailable, report the error and stop):
+- Invoke spatial_transcriptomics with the following JSON args:
+{{
+  "data_path": "{base_path}/DLPFC151676_process_{current_datetime}.h5ad",
+  "ground_truth_col": "Ground_Truth",
+  "n_clusters": 7,
+  "n_epochs": 500,
+  "rad_cutoff": 150,
+  "random_state": 2025,
+  "n_init": 20
+}}
+- Compute ARI.
+- Append evaluation summary (params + ARI).
+
+Output Sections (order):
+1. Confirmation lines
+2. Processed file path
+3. Evaluation summary + artifact paths
+"""
+)
+
+# 处理: 解码转义的换行/制表符，保留 Markdown 结构
+if not isinstance(log, str):
+    log_text = str(log)
+else:
+    log_text = log
+
+# 将字符串中的字面量 \n \t 解码为真实字符，但避免二次解码已正常的换行
+if "\\n" in log_text or "\\t" in log_text:
+    log_text = log_text.replace("\\n", "\n").replace("\\t", "\t")
+
+# 可选: 去掉多余结尾空行
+log_text = log_text.rstrip() + "\n"
+
+# 保存
+out_dir = "logs"
+os.makedirs(out_dir, exist_ok=True)
+ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+out_path = os.path.join(out_dir, f"run_log_{ts}.txt")
+with open(out_path, "w", encoding="utf-8") as f:
+    f.write(log_text)
+
+print(f"Log written to {out_path}")
