@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+
+# OS
+.DS_Store
+
+# Logs & artifacts
+logs/
+artifacts/
+rlaunch.log
+
+# Data & env
+biomni_data_test/
+data/
+biomni_env/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Conda
+.env
+.env.example
+
+# Biomni runtime
+.biomni/
+

@@ -9,6 +9,7 @@ from jupyter_client import KernelManager
 
 from langchain_core.messages import HumanMessage
 
+from biomni.config import default_config
 from biomni.agent.a1_executor import A1Executor
 from biomni.agent.a1_evaluator import A1Evaluator
 from biomni.agent.planner.graph_v4 import build_planner_workflow
@@ -68,30 +69,42 @@ def _shutdown_shared_kernel():
 
 
 def _build_core_agents() -> Tuple[A1Executor, A1Evaluator]:
+    """Build core executor and evaluator agents using config settings.
+    
+    LLM settings are loaded from environment variables via config:
+    - BIOMNI_EXECUTOR_* for executor-specific settings
+    - BIOMNI_EVALUATOR_* for evaluator-specific settings
+    - Falls back to BIOMNI_* global settings if agent-specific not set
+    """
+    # Get agent-specific configs from environment
+    planner_cfg = default_config.get_agent_llm_config("planner")
+    executor_cfg = default_config.get_agent_llm_config("executor")
+    evaluator_cfg = default_config.get_agent_llm_config("evaluator")
+    reflector_cfg = default_config.get_agent_llm_config("reflector")
+    
+    print(f"[Orchestrator] Planner LLM: {planner_cfg.model} (source={planner_cfg.source})")
+    print(f"[Orchestrator] Executor LLM: {executor_cfg.model} (source={executor_cfg.source})")
+    print(f"[Orchestrator] Evaluator LLM: {evaluator_cfg.model} (source={evaluator_cfg.source})")
+    print(f"[Orchestrator] Reflector LLM: {reflector_cfg.model} (source={reflector_cfg.source})")
+    
     executor = A1Executor(
-        path="biomni_data_test/",
-        llm="deepseek-r1-huawei-910b", # "qwen3-235b",
-        # base_url='http://s-20250920125849-njm55.ailab-pj.pjh-service.org.cn/v1', #'http://35.220.164.252:3888/v1', # os.getenv("OPENAI_API_BASE"),
-        # api_key='x', #'sk-T8u58bNUwGFMhvdGdtWgvPqCVm0UTMEBffNwVQ73z93os3JW', # os.getenv("OPENAI_API_KEY"),
-        api_key='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoiemhhb3J1bmthaSIsImV4cCI6MTc5ODc2MTYwMH0.-wHib0lMgt0axaYaasHQCJj7Pq7aKEyQL69gZflhaEU',
-        # base_url="https://10.140.158.153:1020/qwen3-235B/all/v1/",
-        base_url="https://10.140.158.153:1020/dsr1/all/v1/",
-        temperature=0.0,
-        source='Custom',
-        http_client=False,
+        path=default_config.path,
+        llm=executor_cfg.model,
+        base_url=executor_cfg.base_url,
+        api_key=executor_cfg.api_key,
+        temperature=executor_cfg.temperature,
+        source=executor_cfg.source,
+        http_client=executor_cfg.http_verify,
     )
 
     evaluator = A1Evaluator(
-        path="biomni_data_test/",
-        llm="deepseek-r1-huawei-910b", # "qwen3-235b",
-        # base_url='http://s-20250920125849-njm55.ailab-pj.pjh-service.org.cn/v1', #'http://35.220.164.252:3888/v1', # os.getenv("OPENAI_API_BASE"),
-        # api_key='x', #'sk-T8u58bNUwGFMhvdGdtWgvPqCVm0UTMEBffNwVQ73z93os3JW', # os.getenv("OPENAI_API_KEY"),
-        api_key='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoiemhhb3J1bmthaSIsImV4cCI6MTc5ODc2MTYwMH0.-wHib0lMgt0axaYaasHQCJj7Pq7aKEyQL69gZflhaEU',
-        # base_url="https://10.140.158.153:1020/qwen3-235B/all/v1/",
-        base_url="https://10.140.158.153:1020/dsr1/all/v1/",
-        temperature=0.0,
-        source='Custom',
-        http_client=False,
+        path=default_config.path,
+        llm=evaluator_cfg.model,
+        base_url=evaluator_cfg.base_url,
+        api_key=evaluator_cfg.api_key,
+        temperature=evaluator_cfg.temperature,
+        source=evaluator_cfg.source,
+        http_client=evaluator_cfg.http_verify,
     )
 
     return executor, evaluator
