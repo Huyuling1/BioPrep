@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 import datetime
 import atexit
@@ -933,21 +934,28 @@ Output Sections (order):
         if planner_status == "completed":
             succeeded.append(folder_name)
             print(f"✓ Completed: {folder_name}")
-            # Extract the final h5ad path from last_output (last mention = final successful file)
-            last_output = result.get("executor", {}).get("last_output", "") or ""
-            h5ad_paths = re.findall(r"[^\s'\"]+\.h5ad", last_output)
-            final_h5ad = h5ad_paths[-1] if h5ad_paths else None
-            if final_h5ad and os.path.exists(final_h5ad):
-                print(f"  Output file: {final_h5ad}")
-                try:
+            try:
+                # Prefer artifacts list from <solution> JSON (most reliable)
+                artifacts_list = result.get("artifacts", []) or []
+                final_h5ad = next(
+                    (a.get("path") for a in artifacts_list if (a.get("path") or "").endswith(".h5ad")),
+                    None,
+                )
+                # Fall back to regex scan of last_output
+                if not final_h5ad:
+                    last_output = result.get("executor", {}).get("last_output", "") or ""
+                    h5ad_paths = re.findall(r"[^\s'\"]+\.h5ad", last_output)
+                    final_h5ad = h5ad_paths[-1] if h5ad_paths else None
+                if final_h5ad and os.path.exists(final_h5ad):
+                    print(f"  Output file: {final_h5ad}")
                     import anndata
                     adata = anndata.read_h5ad(final_h5ad, backed="r")
                     print(f"  AnnData structure:\n{adata}")
                     adata.file.close()
-                except Exception as _ae:
-                    print(f"  (Could not read AnnData structure: {_ae})")
-            elif final_h5ad:
-                print(f"  Output file (not found on disk): {final_h5ad}")
+                elif final_h5ad:
+                    print(f"  Output file (not found on disk): {final_h5ad}")
+            except Exception as _print_err:
+                print(f"  (Could not print output details: {_print_err})")
         else:
             raise RuntimeError(f"Agent execution finished but plan status is '{planner_status}'")
 
