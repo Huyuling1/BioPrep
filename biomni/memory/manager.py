@@ -131,7 +131,10 @@ class MemoryManager:
         
         # Track accessed nodes for Hebbian updates
         self._session_accessed_nodes: List[str] = []
-        
+
+        # Ordered list of skill_ids extracted in this run (for PPR co-occurrence)
+        self._current_run_skill_ids: List[str] = []
+
         # Track per-round metrics for performance comparison
         self._round_metrics: List[Dict[str, Any]] = []
         self._current_reflection_hint: Optional[str] = None
@@ -278,6 +281,7 @@ class MemoryManager:
             parts.append(self._skill_library.to_prompt_context(
                 tags=skill_tags,
                 max_skills=max_skills,
+                query=self._user_task,  # enables embedding + PPR retrieval
             ))
             parts.append("")
         
@@ -362,6 +366,8 @@ class MemoryManager:
             )
             if skill:
                 print(f"[MemoryManager] Extracted skill: {skill.name}")
+                # Track for PPR co-occurrence recording at end of run
+                self._current_run_skill_ids.append(skill.skill_id)
         
         # 3. Track accessed knowledge nodes for Hebbian update
         if step_description:
@@ -656,16 +662,21 @@ class MemoryManager:
         # Force consolidation if needed
         self._blackboard._consolidate_traces()
         
-        # 2. Apply Hebbian updates to knowledge graph
+        # 2. Record PPR co-occurrence from this run, then reset
+        if self._current_run_skill_ids:
+            self._skill_library.record_cooccurrence(self._current_run_skill_ids)
+            self._current_run_skill_ids.clear()
+
+        # 3. Apply Hebbian updates to knowledge graph
         if self._session_accessed_nodes:
             self._knowledge_graph.hebbian_update(self._session_accessed_nodes)
             self._session_accessed_nodes.clear()
         
-        # 3. Prune weak edges and unreliable skills
+        # 4. Prune weak edges and unreliable skills
         self._knowledge_graph.prune_weak_edges()
         self._skill_library.prune_unreliable()
-        
-        # 4. Persist to storage
+
+        # 5. Persist to storage
         if persist:
             self._persist_long_term_memory()
         

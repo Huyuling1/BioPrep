@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import datetime
 import atexit
 from typing import List, Dict, Any, Optional, Tuple
@@ -29,6 +30,28 @@ from biomni.memory import MemoryManager, get_memory
 
 # Run logger for recording multi-agent outputs
 from biomni.run_logger import RunLogger, init_run_logger, get_run_logger, finalize_run_logger
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Logging Utility
+# ──────────────────────────────────────────────────────────────────────────────
+class DualLogger:
+    """Writes to both stdout/stderr and a log file simultaneously."""
+    def __init__(self, filename):
+        self.terminal = sys.stdout
+        self.log = open(filename, "w", encoding="utf-8")
+
+    def write(self, message):
+        self.terminal.write(message)
+        self.log.write(message)
+        self.log.flush()
+
+    def flush(self):
+        self.terminal.flush()
+        self.log.flush()
+
+    def close(self):
+        self.log.close()
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -677,37 +700,43 @@ def run_with_reflection(user_query: str, max_rounds: int = 3, workspace_path: st
                 last_working_query = user_query
                 print(f"[Orchestrator] Baseline performance established: {current_metric_name}={current_metric_value:.4f}")
             else:
-                # Compare using the same metric as baseline (consistency)
-                if best_metric_name and best_metric_name in metrics:
-                    current_metric_value = float(metrics[best_metric_name])
-                    current_metric_name = best_metric_name
-                
-                performance_delta = current_metric_value - best_metric_value
-                if performance_delta > 0:
-                    # Performance improved - save this as new best
-                    print(f"[Orchestrator] ✓ Performance IMPROVED: {current_metric_name} {best_metric_value:.4f} → {current_metric_value:.4f} (Δ={performance_delta:+.4f})")
-                    best_metric_value = current_metric_value
+                # Skip comparison when no meaningful metric is available (e.g., data integration tasks)
+                if best_metric_name == "unknown":
+                    print(f"[Orchestrator] No quantitative metric available — skipping performance comparison.")
                     last_working_query = user_query
-                    
-                    # Log successful reflection pattern for learning
-                    if applied_reflection_hint:
-                        run_logger.log_orchestrator("Successful Reflection", {
-                            "reflection_hint": applied_reflection_hint,
+                else:
+                    # Compare using the same metric as baseline (consistency)
+                    if best_metric_name and best_metric_name in metrics:
+                        current_metric_value = float(metrics[best_metric_name])
+                        current_metric_name = best_metric_name
+
+                if best_metric_name != "unknown":
+                    performance_delta = current_metric_value - best_metric_value
+                    if performance_delta > 0:
+                        # Performance improved - save this as new best
+                        print(f"[Orchestrator] ✓ Performance IMPROVED: {current_metric_name} {best_metric_value:.4f} → {current_metric_value:.4f} (Δ={performance_delta:+.4f})")
+                        best_metric_value = current_metric_value
+                        last_working_query = user_query
+
+                        # Log successful reflection pattern for learning
+                        if applied_reflection_hint:
+                            run_logger.log_orchestrator("Successful Reflection", {
+                                "reflection_hint": applied_reflection_hint,
+                                "performance_delta": performance_delta,
+                                "metric_name": current_metric_name,
+                                "new_value": current_metric_value
+                            })
+                    else:
+                        # Performance decreased or stayed same - DO NOT adopt this suggestion
+                        print(f"[Orchestrator] ✗ Performance DECREASED: {current_metric_name} {best_metric_value:.4f} → {current_metric_value:.4f} (Δ={performance_delta:+.4f})")
+                        print(f"[Orchestrator] Rolling back - will NOT apply this reflection's suggestions")
+
+                        run_logger.log_orchestrator("Reflection Rollback", {
+                            "failed_hint": applied_reflection_hint,
                             "performance_delta": performance_delta,
                             "metric_name": current_metric_name,
-                            "new_value": current_metric_value
+                            "rolled_back_to": best_metric_value
                         })
-                else:
-                    # Performance decreased or stayed same - DO NOT adopt this suggestion
-                    print(f"[Orchestrator] ✗ Performance DECREASED: {current_metric_name} {best_metric_value:.4f} → {current_metric_value:.4f} (Δ={performance_delta:+.4f})")
-                    print(f"[Orchestrator] Rolling back - will NOT apply this reflection's suggestions")
-                    
-                    run_logger.log_orchestrator("Reflection Rollback", {
-                        "failed_hint": applied_reflection_hint,
-                        "performance_delta": performance_delta,
-                        "metric_name": current_metric_name,
-                        "rolled_back_to": best_metric_value
-                    })
 
             replan_dec = reflector_state.get("replan_decision", {})
             improvement_suggestions = reflector_state.get("improvement_suggestions", "")
@@ -799,12 +828,25 @@ def run_with_reflection(user_query: str, max_rounds: int = 3, workspace_path: st
         finalize_run_logger()
 
 
-def launch_research():
-    # _start_shared_kernel()
+def launch_clustering_preprocessing():
+    """Preprocess spatial transcriptomics data for downstream clustering tasks."""
     current_datetime = datetime.datetime.now().strftime("%Y%m%d_%H%M")
     base_path = "/mnt/shared-storage-user/ai4sdata2-share/raojiyong/data/SC_data"
 
-    user_query = f"""
+    log_filename = f"{base_path}/run_log_cluster_{current_datetime}.txt"
+    logger = DualLogger(log_filename)
+    original_stdout, original_stderr = sys.stdout, sys.stderr
+    sys.stdout = logger
+    sys.stderr = logger
+
+    try:
+        print(f"\n{'='*60}")
+        print(f"Task: clustering_preprocessing")
+        print(f"Timestamp: {current_datetime}")
+        print(f"Log file: {log_filename}")
+        print(f"{'='*60}")
+
+        user_query = f"""
 Clean the spatial transcriptomics dataset (human dorsolateral prefrontal cortex) at [{base_path}/DLPFC151676.h5ad] for downstream clustering with MAXIMAL data retention.
 
 Goal:
@@ -829,25 +871,196 @@ Output Sections (order):
 2. Processed file path
 3. Evaluation summary + ARI value + any artifact/plots
 """
-#     base_path = "/mnt/shared-storage-user/ai4sdata2-share/zhaorunkai/st_data"
-#     user_query = f"""
-# You are a scientific data integration agent for spatial transcriptomics.
 
-# Your task is to integrate all relevant files under '{base_path}/151676' into a single
-# AnnData (.h5ad) dataset that can be directly used by STAGATE_pyG.
+        workspace_path = os.path.dirname(os.path.abspath(__file__))
+        run_with_reflection(user_query, workspace_path=workspace_path)
 
-# Do NOT hard-code the required schema.
-# Instead, infer the required structure, keys, and semantics by inspecting
-# the reference dataset: "/mnt/shared-storage-user/ai4sdata2-share/raojiyong/data/SC_data/DLPFC151676_process_v5.h5ad"
+    except Exception as e:
+        import traceback
+        print(f"✗ Failed: clustering_preprocessing")
+        print(f"    Error: {e}")
+        traceback.print_exc()
 
-# Output:
-# - Save the result as `<base_path>/151676_merged/stagate_ready_{current_datetime}.h5ad`
-#     """
+    finally:
+        sys.stdout = original_stdout
+        sys.stderr = original_stderr
+        logger.close()
 
-    # Run with memory persistence in the project root
-    workspace_path = os.path.dirname(os.path.abspath(__file__))
-    run_with_reflection(user_query, workspace_path=workspace_path)
+
+def launch_data_integration(folder_name: str):
+    """Integrate raw spatial transcriptomics files into a single AnnData h5ad object."""
+    base_path = "/mnt/shared-storage-user/ai4sdata2-share/raojiyong/data/SC_data/DLPFC"
+    merged_path = "/mnt/shared-storage-user/ai4sdata2-share/raojiyong/data/SC_data/DLPFC_merged_v2"
+    current_datetime = datetime.datetime.now().strftime("%Y%m%d_%H%M")
+
+    log_filename = f"{merged_path}/run_log_{folder_name}_{current_datetime}.txt"
+    logger = DualLogger(log_filename)
+    original_stdout, original_stderr = sys.stdout, sys.stderr
+    sys.stdout = logger
+    sys.stderr = logger
+
+    succeeded, failed = [], []
+
+    try:
+        print(f"\n{'='*60}")
+        print(f"Processing single folder: {folder_name}")
+        print(f"Timestamp: {current_datetime}")
+        print(f"Log file: {log_filename}")
+        print(f"{'='*60}")
+
+        user_query = f"""
+You are a scientific data integration agent for transcriptomics. Assemble the raw datasets located at [{base_path}/{folder_name}] into a standard AnnData format.
+
+Goal:
+- Phase 1: Integrate the raw files into an AnnData (.h5ad) object. This MUST be a pure structural assembly step with MAXIMAL data retention. Do NOT perform any preprocessing, filtering, normalization, or value modification. Save the output to: {merged_path}/DLPFC_{folder_name}_{current_datetime}.h5ad
+- Phase 2: Run evaluation on the integrated data to verify its structural validity and consistency.
+
+Using tool for evaluation (if tool is unavailable, report the error and stop):
+- SELECT and INVOKE the appropriate evaluation tool based on the identified data type, such as single-cell data (e.g., scRNA-seq matrix + barcodes), image-based spatial transcriptomics data (e.g., 10x Visium with spatial/ image directory), or sequence-based spatial transcriptomics data (e.g., Stereo-seq/Slide-seq with coordinates but no tissue images)
+{{
+  "h5ad_path": "{merged_path}/DLPFC_{folder_name}_{current_datetime}.h5ad"
+}}
+
+Output Sections (order):
+1. Confirmation lines: Briefly state the data type identified, the file formats detected, and the integration method used.
+2. Path of successfully integrated file
+3. Structure of successfully integrated file: Print the AnnData object representation (e.g., showing n_obs, n_vars, obs, var, obsm, uns).
+"""
+        workspace_path = os.path.dirname(os.path.abspath(__file__))
+        result = run_with_reflection(user_query, workspace_path=workspace_path)
+
+        planner_status = result.get("planner", {}).get("plan_status", "unknown")
+        if planner_status == "completed":
+            succeeded.append(folder_name)
+            print(f"✓ Completed: {folder_name}")
+        else:
+            raise RuntimeError(f"Agent execution finished but plan status is '{planner_status}'")
+
+    except Exception as e:
+        failed.append({"folder": folder_name, "error": str(e)})
+        print(f"✗ Failed: {folder_name}")
+        print(f"    Error: {e}")
+        import traceback
+        traceback.print_exc()
+
+    print(f"\n{'='*60}")
+    print("FINAL SUMMARY")
+    print(f"{'='*60}")
+    print(f"Succeeded: {len(succeeded)} - {succeeded}")
+    print(f"Failed: {len(failed)}")
+
+    sys.stdout = original_stdout
+    sys.stderr = original_stderr
+    logger.close()
+
+    return {"succeeded": succeeded, "failed": failed}
+
+
+def launch_deconvolution_preprocessing(spatial_data_path: str, sc_reference_path: str):
+    """
+    Preprocess spatial transcriptomics data for downstream cell deconvolution.
+
+    Args:
+        spatial_data_path: Path to the integrated spatial h5ad (output of launch_data_integration).
+        sc_reference_path: Path to the single-cell reference h5ad with cell type annotations.
+    """
+    current_datetime = datetime.datetime.now().strftime("%Y%m%d_%H%M")
+    output_dir = os.path.dirname(spatial_data_path)
+    spatial_basename = os.path.splitext(os.path.basename(spatial_data_path))[0]
+    output_path = f"{output_dir}/{spatial_basename}_deconv_ready_{current_datetime}.h5ad"
+
+    user_query = f"""
+You are a scientific data preprocessing agent preparing spatial transcriptomics data for cell type deconvolution.
+
+Input data:
+- Spatial transcriptomics (ST) dataset: {spatial_data_path}
+- Single-cell RNA-seq reference dataset: {sc_reference_path}
+  (The reference must contain a cell type annotation column, typically named 'cell_type' or similar — inspect obs columns to identify it.)
+
+Your goal is to preprocess BOTH datasets so that they are compatible as inputs to standard deconvolution tools (e.g., Cell2location, RCTD, SPOTlight).
+
+**Phase 1 — Inspect inputs**
+- Load both h5ad files and print their shapes, obs columns, var columns, and .X data range.
+- Identify the cell type annotation column in the reference.
+- Check whether .X contains raw counts (integers) or normalized values for both datasets.
+  Deconvolution tools require raw counts — if normalized, report this clearly and stop.
+
+**Phase 2 — Preprocessing**
+Apply the following steps to BOTH datasets independently:
+1. **Gene filtering**: Remove genes expressed in fewer than 10 cells/spots (min_cells=10).
+2. **Cell/spot filtering**: Remove cells/spots with fewer than 200 genes detected (min_genes=200).
+   For the ST dataset, also remove spots with total counts below the 1st percentile.
+3. **Find shared genes**: Compute the intersection of genes present in both datasets.
+   ASSERT that the shared gene set contains at least 2000 genes; if not, report and stop.
+4. **Subset to shared genes**: Subset both datasets to only the shared genes (preserve raw counts in .X).
+5. **Ensure raw counts**: Both datasets must retain integer raw counts in .X after subsetting.
+   Do NOT normalize, scale, or log-transform.
+
+**Phase 3 — Annotate and save**
+- Add a column 'dataset' to ST obs with value 'spatial'.
+- Store the cell type annotation column name in ST .uns['cell_type_col'] (copy from reference).
+- Store the list of shared genes in both objects' .uns['shared_genes'].
+- Print final shapes and obs/var column summary for both processed datasets.
+- Save the processed ST dataset to: {output_path}
+- Save the processed reference dataset to: {output_dir}/sc_reference_deconv_ready_{current_datetime}.h5ad
+
+**Output Sections (order):**
+1. Input inspection summary (shapes, annotation column, data type)
+2. Preprocessing steps applied and cell/gene counts before/after each filter
+3. Shared gene count
+4. Saved file paths
+"""
+
+    log_filename = f"{output_dir}/run_log_deconv_{spatial_basename}_{current_datetime}.txt"
+    logger = DualLogger(log_filename)
+    original_stdout, original_stderr = sys.stdout, sys.stderr
+    sys.stdout = logger
+    sys.stderr = logger
+
+    try:
+        print(f"\n{'='*60}")
+        print(f"Task: deconvolution_preprocessing")
+        print(f"Spatial: {spatial_data_path}")
+        print(f"Reference: {sc_reference_path}")
+        print(f"Timestamp: {current_datetime}")
+        print(f"Log file: {log_filename}")
+        print(f"{'='*60}")
+
+        workspace_path = os.path.dirname(os.path.abspath(__file__))
+        run_with_reflection(user_query, workspace_path=workspace_path)
+
+    except Exception as e:
+        import traceback
+        print(f"✗ Failed: deconvolution_preprocessing")
+        print(f"    Error: {e}")
+        traceback.print_exc()
+
+    finally:
+        sys.stdout = original_stdout
+        sys.stderr = original_stderr
+        logger.close()
 
 
 if __name__ == "__main__":
-    launch_research()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Biomni Orchestrator")
+    parser.add_argument(
+        "--task",
+        choices=["cluster", "integrate", "deconvolve"],
+        default="cluster",
+        help="Task to run: cluster (default), integrate, deconvolve",
+    )
+    parser.add_argument("--folder", default="151507", help="Folder name for integrate task")
+    parser.add_argument("--spatial", help="Path to spatial h5ad for deconvolve task")
+    parser.add_argument("--reference", help="Path to scRNA-seq reference h5ad for deconvolve task")
+    args = parser.parse_args()
+
+    if args.task == "cluster":
+        launch_clustering_preprocessing()
+    elif args.task == "integrate":
+        launch_data_integration(args.folder)
+    elif args.task == "deconvolve":
+        if not args.spatial or not args.reference:
+            parser.error("--spatial and --reference are required for deconvolve task")
+        launch_deconvolution_preprocessing(args.spatial, args.reference)

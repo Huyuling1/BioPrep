@@ -26,3 +26,6 @@ biomni_env/
 # Biomni runtime
 .biomni/
 
+#api
+test_api.py 
+
