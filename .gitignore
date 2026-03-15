@@ -15,6 +15,8 @@ rlaunch.log
 biomni_data_test/
 data/
 biomni_env/
+integrated_data/
+raw_data/
 
 # Jupyter
 .ipynb_checkpoints/
