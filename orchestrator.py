@@ -848,16 +848,19 @@ def launch_clustering_preprocessing():
         print(f"{'='*60}")
 
         user_query = f"""
-Clean the spatial transcriptomics dataset (human dorsolateral prefrontal cortex) at [{base_path}/DLPFC151676.h5ad] for downstream clustering with MAXIMAL data retention.
+You are an expert computational biologist agent specializing in spatial transcriptomics. 
+Your task is to preprocess the raw spatial transcriptomics dataset located at [{base_path}/DLPFC151676.h5ad] to prepare it for downstream spatial clustering.
 
 Goal:
-- Phase 1: Preprocessing the raw data, and save as {base_path}/DLPFC151676_process_{current_datetime}.h5ad
-- Phase 2: Run evaluation on preprocessed data, keep the ARI > 0.4
+- Phase 1: Preprocessing. Perform standard spatial transcriptomics preprocessing (e.g., QC, normalization, log-transformation, and highly variable gene selection) to optimize the data for spatial clustering. 
+  Save the processed AnnData object as: {base_path}/DLPFC151676_process_{current_datetime}.h5ad
+- Phase 2: Evaluation. Validate your preprocessing strategy via evalutation tool. The processed data must achieve an Adjusted Rand Index (ARI) of >= 0.3.
 
 Using tool for evaluation (if tool is unavailable, report the error and stop):
-- Invoke the following JSON args:
+- SELECT and INVOKE the appropriate evaluation tool using the following JSON arguments:
 {{
   "data_path": "{base_path}/DLPFC151676_process_{current_datetime}.h5ad",
+  "ari_threshold": 0.3,
   "ground_truth_col": "Ground_Truth",
   "n_clusters": 7,
   "n_epochs": 500,
@@ -865,12 +868,13 @@ Using tool for evaluation (if tool is unavailable, report the error and stop):
   "random_state": 2025,
   "n_init": 20
 }}
-- Append evaluation summary, including ARI value and any generated artifact/plots.
+- Check the 'status' returned by the tool. If the status is 'fail' or 'error', report the detailed tool logs and STOP. 
+- ONLY if the status is 'success', proceed to generate the final output.
 
-Output Sections (order):
-1. Confirmation lines
-2. Processed file path
-3. Evaluation summary + ARI value + any artifact/plots
+Output Sections (Strict Order):
+1. Preprocessing Summary: Briefly detail the analytical steps applied (e.g., minimum counts filtering, normalization method used, number of HVGs retained).
+2. Saved File Path: The absolute path to the successfully preprocessed .h5ad file.
+3. Evaluation Results: State the final ARI value and provide the path to the generated UMAP plot.
 """
 
         workspace_path = os.path.dirname(os.path.abspath(__file__))

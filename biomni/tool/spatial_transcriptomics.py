@@ -11,41 +11,111 @@ import h5py
 from sklearn.cluster import KMeans
 from sklearn.metrics import adjusted_rand_score
 
-def evaluate_spatial_transcriptomics(data_path, ground_truth_col="Ground_Truth", n_clusters=7, n_epochs=500, rad_cutoff=150, random_state=2025, n_init=20):
+def evaluate_preprocessing_via_stagate(
+    data_path: str, 
+    ari_threshold: float = 0.3, 
+    ground_truth_col: str = "Ground_Truth", 
+    n_clusters: int = 7, 
+    n_epochs: int = 500, 
+    rad_cutoff: int = 150, 
+    random_state: int = 2025, 
+    n_init: int = 20
+) -> dict:
+    """
+    Evaluate the quality of single-cell or spatial transcriptomics data preprocessing 
+    via the STAGATE spatial graph clustering task.
+    
+    Args:
+        data_path: Path to the preprocessed .h5ad file.
+        ari_threshold: The minimum ARI score required to consider the preprocessing successful.
+        ground_truth_col: Column name in adata.obs containing the true clustering labels.
+        n_clusters: Target number of clusters for KMeans.
+        n_epochs: Number of training epochs for the STAGATE model.
+        rad_cutoff: Radius cutoff for building the spatial network in STAGATE.
+        random_state: Random seed for reproducibility.
+        n_init: Number of time the k-means algorithm will be run with different centroid seeds.
+        
+    Returns:
+        A dictionary containing the evaluation results: 
+        {"status": "success"|"fail"|"error", "ARI": float, "log": str}
+    """
     steps = []
-    adata = sc.read(data_path)
-    steps.append(f"Loaded data from {data_path} with {adata.n_obs} cells and {adata.n_vars} genes.")
     
-    # with h5py.File(data_path, "a") as f:
-    #     if "/uns/log1p" in f:
-    #         del f["/uns/log1p"]
-    
-    STAGATE_pyG.Cal_Spatial_Net(adata, rad_cutoff=rad_cutoff)
-    STAGATE_pyG.Stats_Spatial_Net(adata)
-    adata = STAGATE_pyG.train_STAGATE(adata, n_epochs=n_epochs)
-    
-    sc.pp.neighbors(adata, use_rep='STAGATE')
-    sc.tl.umap(adata)
-    
-    estimator = KMeans(n_clusters=n_clusters, random_state=random_state, n_init=n_init)
-    adata.obs['kmeans'] = estimator.fit(adata.obsm['STAGATE']).labels_
-    adata.obs['kmeans'] = adata.obs['kmeans'].astype('int')
-    adata.obs['kmeans'] = adata.obs['kmeans'].astype('category')
-    
-    # Calculate ARI
-    obs_df = adata.obs.dropna(subset=['kmeans',ground_truth_col])
-    ARI = adjusted_rand_score(obs_df['kmeans'], obs_df[ground_truth_col])
-    # print('Adjusted rand index = %.4f' % ARI)
-    steps.append(f"Calculated Adjusted Rand Index (ARI): {ARI:.4f}")
-    
-    ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    plt.rcParams["figure.figsize"] = (3, 3)
-    sc.pl.umap(adata, color=['kmeans', ground_truth_col], title=['STAGATE (ARI=%.2f)'%ARI, ground_truth_col], return_fig=True)
-    plt.savefig(f"figs/umap_stagate_{ts}.png", dpi=300, bbox_inches="tight")
-    plt.close()
-    steps.append(f"UMAP plot saved to figs/umap_stagate_{ts}.png")
+    # 1. Load data and perform pre-checks
+    try:
+        adata = sc.read(data_path)
+        steps.append(f"Successfully loaded data from {data_path}.")
+        steps.append(f"Data dimensions: {adata.n_obs} cells/spots and {adata.n_vars} genes.")
+    except Exception as e:
+        return {"status": "error", "ARI": 0.0, "log": f"Execution Error: Failed to load data: {str(e)}"}
 
-    return "\n".join(steps)
+    # Check: Did preprocessing drop the ground truth labels?
+    if ground_truth_col not in adata.obs.columns:
+        error_msg = f"Execution Error: '{ground_truth_col}' column not found in adata.obs. Preprocessing might have dropped it."
+        return {"status": "error", "ARI": 0.0, "log": error_msg}
+        
+    # Check: STAGATE requires spatial coordinates
+    if 'spatial' not in adata.obsm.keys():
+        error_msg = "Execution Error: 'spatial' coordinates not found in adata.obsm. STAGATE requires spatial information."
+        return {"status": "error", "ARI": 0.0, "log": error_msg}
+
+    try:
+        # 2. Run STAGATE spatial network construction and training
+        steps.append(f"Building spatial network with rad_cutoff={rad_cutoff}...")
+        STAGATE_pyG.Cal_Spatial_Net(adata, rad_cutoff=rad_cutoff)
+        STAGATE_pyG.Stats_Spatial_Net(adata)
+        
+        steps.append(f"Training STAGATE model for {n_epochs} epochs...")
+        adata = STAGATE_pyG.train_STAGATE(adata, n_epochs=n_epochs)
+        
+        # 3. Dimensionality reduction and clustering
+        sc.pp.neighbors(adata, use_rep='STAGATE')
+        sc.tl.umap(adata)
+        
+        steps.append(f"Running KMeans clustering (n_clusters={n_clusters})...")
+        estimator = KMeans(n_clusters=n_clusters, random_state=random_state, n_init=n_init)
+        adata.obs['kmeans'] = estimator.fit(adata.obsm['STAGATE']).labels_
+        adata.obs['kmeans'] = adata.obs['kmeans'].astype('int').astype('category')
+        
+        # 4. Calculate ARI and evaluate against threshold
+        obs_df = adata.obs.dropna(subset=['kmeans', ground_truth_col])
+        ARI = adjusted_rand_score(obs_df['kmeans'], obs_df[ground_truth_col])
+        steps.append(f"Calculated Adjusted Rand Index (ARI): {ARI:.4f}")
+        
+        # Threshold logic check
+        if ARI >= ari_threshold:
+            eval_status = "success"
+            steps.append(f"Evaluation PASSED: ARI ({ARI:.4f}) meets the threshold (>= {ari_threshold}).")
+        else:
+            eval_status = "fail"
+            steps.append(f"Evaluation FAILED: ARI ({ARI:.4f}) is below the threshold (< {ari_threshold}).")
+        
+        # 5. Visualization and saving plots
+        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        os.makedirs("figs", exist_ok=True) 
+        save_path = f"figs/umap_stagate_{ts}.png"
+        
+        plt.rcParams["figure.figsize"] = (3, 3)
+        sc.pl.umap(adata, color=['kmeans', ground_truth_col], 
+                   title=[f'STAGATE (ARI={ARI:.2f})', ground_truth_col], show=False)
+        
+        plt.savefig(save_path, dpi=300, bbox_inches="tight")
+        plt.close() 
+        steps.append(f"UMAP plot generated and saved to {save_path}")
+        
+        return {
+            "status": eval_status,
+            "ARI": float(ARI),
+            "log": "\n".join(steps)
+        }
+
+    except Exception as e:
+        steps.append(f"An unexpected execution error occurred during model evaluation: {str(e)}")
+        return {
+            "status": "error",
+            "ARI": 0.0,
+            "log": "\n".join(steps)
+        }
 
 
 def _has_nan(X) -> bool:

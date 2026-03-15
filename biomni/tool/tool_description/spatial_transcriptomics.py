@@ -39,53 +39,60 @@ description = [
         ],
     },
     {
-        "description": "Evaluate spatial transcriptomics data to identify spatial patterns and relationships in gene expression",
-        "name": "evaluate_spatial_transcriptomics",
+        "description": "Evaluate the quality of single-cell or spatial transcriptomics data preprocessing via the STAGATE spatial graph clustering task. It calculates the Adjusted Rand Index (ARI) against ground truth labels. Returns a dictionary with status, ARI score, and execution logs.",
+        "name": "evaluate_preprocessing_via_stagate",
         "optional_parameters": [
             {
                 "default": "Ground_Truth",
-                "description": "Ground truth column name",
+                "description": "Column name in adata.obs containing the true clustering labels.",
                 "name": "ground_truth_col",
-                "type": "str",
+                "type": "str"
             },
             {
                 "default": 7,
-                "description": "Number of clusters for KMeans",
+                "description": "Target number of clusters for KMeans.",
                 "name": "n_clusters",
-                "type": "int",
+                "type": "int"
             },
             {
                 "default": 500,
-                "description": "Number of training epochs for STAGATE",
+                "description": "Number of training epochs for the STAGATE model.",
                 "name": "n_epochs",
-                "type": "int",
+                "type": "int"
             },
             {
                 "default": 150,
-                "description": "Radius cutoff parameter for building spatial neighbor graph",
+                "description": "Radius cutoff parameter for building the spatial network in STAGATE.",
                 "name": "rad_cutoff",
-                "type": "int",
+                "type": "int"
             },
             {
                 "default": 2025,
-                "description": "Random state for KMeans initialization (reproducibility)",
+                "description": "Random seed for KMeans initialization to ensure reproducibility.",
                 "name": "random_state",
-                "type": "int",
+                "type": "int"
             },
             {
                 "default": 20,
-                "description": "Number of initializations for KMeans",
+                "description": "Number of times the KMeans algorithm will be run with different centroid seeds.",
                 "name": "n_init",
-                "type": "int",
+                "type": "int"
+            },
+            {
+                "default": 0.3,
+                "description": "The minimum ARI score required to consider the preprocessing successful. If the calculated ARI is below this threshold, the evaluation will return a 'fail' status.",
+                "name": "ari_threshold",
+                "type": "float"
             },
         ],
         "required_parameters": [
             {
                 "default": None,
-                "description": "Path to AnnData (.h5ad) file containing spatial transcriptomics data",
+                "description": "Path to the preprocessed AnnData (.h5ad) file to be evaluated.",
                 "name": "data_path",
-                "type": "str",
-            },
-        ],
-    },
+                "type": "str"
+            }
+        
+        ]
+    }
 ]
