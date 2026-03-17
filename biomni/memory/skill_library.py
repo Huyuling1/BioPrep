@@ -774,18 +774,55 @@ class SkillLibrary:
             )
 
         # Add edges
-        max_cooc = max((e["cooc"] for e in self._ppr_graph._edges.values()), default=0) or 1.0
+        # sim-only edges (cooc=0 in both directions) are drawn as undirected (no arrows).
+        # All other edges are drawn as directed arrows.
+        edges_raw = self._ppr_graph._edges
+        max_cooc = max((e["cooc"] for e in edges_raw.values()), default=0) or 1.0
 
-        for (u, v), e in self._ppr_graph._edges.items():
-            if u not in G.nodes() or v not in G.nodes():
+        processed_pairs: set = set()
+        for (u, v), e in edges_raw.items():
+            if (u, v) in processed_pairs or (v, u) in processed_pairs:
                 continue
+            if u not in G.nodes() or v not in G.nodes():
+                processed_pairs.add((u, v))
+                continue
+
+            reverse = edges_raw.get((v, u))
+            both_sim_only = (e["cooc"] == 0) and (reverse is not None) and (reverse["cooc"] == 0)
+
             norm_cooc = float(np.tanh(3.0 * e["cooc"] / max_cooc))
             combined = alpha * norm_cooc + (1.0 - alpha) * e["sim"]
             if combined < min_edge_weight:
+                processed_pairs.add((u, v))
+                if reverse is not None:
+                    processed_pairs.add((v, u))
                 continue
+
             width = 1.0 + 6.0 * combined  # 1–7 px
-            title = f"cooc={int(e['cooc'])}  sim={e['sim']:.2f}  combined={combined:.2f}"
-            net.add_edge(u, v, width=float(width), title=title, arrows="to")
+            edge_label = f"cooc={int(e['cooc'])}  sim={e['sim']:.2f}"
+            title = f"{edge_label}  combined={combined:.2f}"
+
+            if both_sim_only:
+                # Draw once as undirected (no arrowhead)
+                net.add_edge(u, v, width=float(width), title=title,
+                             label=edge_label, arrows="", dashes=True)
+                processed_pairs.add((u, v))
+                processed_pairs.add((v, u))
+            else:
+                net.add_edge(u, v, width=float(width), title=title,
+                             label=edge_label, arrows="to")
+                processed_pairs.add((u, v))
+                # Draw reverse edge separately if it exists and has cooc > 0
+                if reverse is not None and (v, u) not in processed_pairs:
+                    norm_cooc_r = float(np.tanh(3.0 * reverse["cooc"] / max_cooc))
+                    combined_r = alpha * norm_cooc_r + (1.0 - alpha) * reverse["sim"]
+                    if combined_r >= min_edge_weight:
+                        width_r = 1.0 + 6.0 * combined_r
+                        edge_label_r = f"cooc={int(reverse['cooc'])}  sim={reverse['sim']:.2f}"
+                        title_r = f"{edge_label_r}  combined={combined_r:.2f}"
+                        net.add_edge(v, u, width=float(width_r), title=title_r,
+                                     label=edge_label_r, arrows="to")
+                    processed_pairs.add((v, u))
 
         # Legend as a detached node cluster (top-left, fixed)
         legend_x, legend_y = -800, -400
