@@ -119,54 +119,78 @@ class PPRSkillGraph:
     Directed co-occurrence graph over skills with Personalized PageRank retrieval.
 
     Edges are created when two skills are successfully used in the same task run
-    (within a sliding window of size 2), weighted by co-occurrence count.
-    PPR is seeded on embedding-matched skills to surface related skill chains.
+    (within a sliding window of size 2).  Each edge stores two independent weights:
+      - "cooc": cumulative co-occurrence count (incremented each run)
+      - "sim":  cosine similarity between the two skills' embeddings (set at creation)
+
+    At retrieval time, a single combined edge weight is computed on-the-fly:
+        combined = alpha * tanh(norm_cooc) + (1 - alpha) * sim
+    where alpha controls how much temporal ordering vs semantic similarity matters.
     """
 
     def __init__(self):
-        self._edges: Dict[Tuple[str, str], float] = {}  # (from_id, to_id) -> weight
-        self._graph = None  # networkx.DiGraph, rebuilt lazily
+        # (from_id, to_id) -> {"cooc": float, "sim": float}
+        self._edges: Dict[Tuple[str, str], Dict[str, float]] = {}
+        self._graph_cache: Dict[float, Any] = {}  # alpha -> nx.DiGraph
 
     # ------------------------------------------------------------------ #
     # Graph mutations                                                       #
     # ------------------------------------------------------------------ #
 
-    def add_cooccurrence(self, from_id: str, to_id: str, weight: float = 1.0):
-        """Increment edge weight between two skill IDs."""
+    def add_cooccurrence(self, from_id: str, to_id: str, sim: float = 0.0, weight: float = 1.0):
+        """
+        Increment co-occurrence count between two skill IDs.
+        `sim` is stored only on the first encounter; subsequent calls only update cooc.
+        """
         key = (from_id, to_id)
-        self._edges[key] = self._edges.get(key, 0.0) + weight
-        self._graph = None  # Invalidate cached graph
+        if key not in self._edges:
+            self._edges[key] = {"cooc": 0.0, "sim": float(sim)}
+        self._edges[key]["cooc"] += weight
+        self._graph_cache.clear()  # Invalidate all cached graphs
 
-    def record_run_sequence(self, skill_ids: List[str]):
+    def record_run_sequence(self, skill_ids: List[str], sims: Optional[Dict[Tuple[str, str], float]] = None):
         """
         Record co-occurrences from an ordered list of skills used in one run.
         Uses a window of 2: skill[i] → skill[i+1] and skill[i] → skill[i+2].
+        `sims` is an optional dict mapping (from_id, to_id) -> cosine_sim.
         """
+        sims = sims or {}
         for i, sid in enumerate(skill_ids):
             for j in range(i + 1, min(i + 3, len(skill_ids))):
-                self.add_cooccurrence(sid, skill_ids[j])
+                pair = (sid, skill_ids[j])
+                self.add_cooccurrence(sid, skill_ids[j], sim=sims.get(pair, 0.0))
 
     # ------------------------------------------------------------------ #
     # PPR retrieval                                                         #
     # ------------------------------------------------------------------ #
 
-    def _get_graph(self):
-        if self._graph is None:
+    def _get_graph(self, alpha: float = 0.5):
+        """Build (or return cached) DiGraph with combined edge weights for given alpha."""
+        if alpha not in self._graph_cache:
             import networkx as nx
+            import numpy as np
             G = nx.DiGraph()
-            for (u, v), w in self._edges.items():
-                G.add_edge(u, v, weight=w)
-            self._graph = G
-        return self._graph
+            if self._edges:
+                max_cooc = max(e["cooc"] for e in self._edges.values()) or 1.0
+                for (u, v), e in self._edges.items():
+                    norm_cooc = float(np.tanh(3.0 * e["cooc"] / max_cooc))  # [0, 1)
+                    combined = alpha * norm_cooc + (1.0 - alpha) * e["sim"]
+                    G.add_edge(u, v, weight=combined, cooc=e["cooc"], sim=e["sim"])
+            self._graph_cache[alpha] = G
+        return self._graph_cache[alpha]
 
     def ppr_retrieve(
-        self, seed_ids: List[str], top_k: int = 5
+        self, seed_ids: List[str], top_k: int = 5, alpha: float = 0.5,
+        seed_weights: Optional[Dict[str, float]] = None,
     ) -> List[Tuple[str, float]]:
         """
         Run Personalized PageRank seeded on seed_ids.
+        `alpha` controls cooc vs sim weight when building the graph.
+        `seed_weights` maps seed skill_id -> hebbian_weight; used to bias
+        the personalization vector toward historically reliable seeds.
         Returns top_k (skill_id, score) pairs, excluding seeds themselves.
         """
-        G = self._get_graph()
+        G = self._get_graph(alpha)
         if G.number_of_nodes() == 0:
             return []
 
@@ -175,8 +199,14 @@ class PPRSkillGraph:
             return []
 
         personalization = {n: 0.0 for n in G.nodes()}
-        for sid in valid_seeds:
-            personalization[sid] = 1.0 / len(valid_seeds)
+        if seed_weights:
+            raw = [seed_weights.get(sid, 0.5) for sid in valid_seeds]
+            total = sum(raw) or 1.0
+            for sid, w in zip(valid_seeds, raw):
+                personalization[sid] = w / total
+        else:
+            for sid in valid_seeds:
+                personalization[sid] = 1.0 / len(valid_seeds)
 
         import networkx as nx
         scores = nx.pagerank(
@@ -196,8 +226,8 @@ class PPRSkillGraph:
     def to_dict(self) -> Dict:
         return {
             "edges": [
-                {"from": u, "to": v, "weight": w}
-                for (u, v), w in self._edges.items()
+                {"from": u, "to": v, "cooc": e["cooc"], "sim": e["sim"]}
+                for (u, v), e in self._edges.items()
             ]
         }
 
@@ -205,7 +235,12 @@ class PPRSkillGraph:
     def from_dict(cls, data: Dict) -> "PPRSkillGraph":
         g = cls()
         for edge in data.get("edges", []):
-            g._edges[(edge["from"], edge["to"])] = edge["weight"]
+            key = (edge["from"], edge["to"])
+            # Backward-compat: old format stored a single float as "weight"
+            if "cooc" in edge:
+                g._edges[key] = {"cooc": edge["cooc"], "sim": edge.get("sim", 0.0)}
+            else:
+                g._edges[key] = {"cooc": float(edge.get("weight", 1.0)), "sim": 0.0}
         return g
 
 
@@ -273,15 +308,16 @@ class SkillLibrary:
         code: str,
         description: str = "",
         tags: List[str] = None,
+        sim_edge_threshold: float = 0.75,
     ) -> Skill:
         """Add a new skill to the library."""
         skill_id = self._generate_id(code)
-        
+
         if skill_id in self._skills:
             # Skill already exists, reinforce instead
             self._skills[skill_id].reinforce(success=True)
             return self._skills[skill_id]
-        
+
         skill = Skill(
             skill_id=skill_id,
             name=name,
@@ -289,10 +325,40 @@ class SkillLibrary:
             description=description,
             tags=tags or [],
         )
-        
+
         self._skills[skill_id] = skill
+        self._build_sim_edges_for_new_skill(skill, threshold=sim_edge_threshold)
         self._save_to_file()
         return skill
+
+    def _build_sim_edges_for_new_skill(self, new_skill: Skill, threshold: float = 0.75):
+        """
+        After adding a new skill, scan existing skills and build symmetric sim-only
+        edges (cooc=0) for any pair whose cosine similarity exceeds `threshold`.
+        This allows cross-run PPR propagation even without shared execution history.
+        """
+        if not self._embedder.is_available():
+            return
+        existing = [s for s in self._skills.values() if s.skill_id != new_skill.skill_id]
+        if not existing:
+            return
+
+        # Ensure both new and existing skills have embeddings
+        self._ensure_embeddings([new_skill] + existing)
+        if new_skill.embedding is None:
+            return
+
+        import numpy as np
+        new_vec = np.array(new_skill.embedding)
+        for skill in existing:
+            if skill.embedding is None:
+                continue
+            sim = float(new_vec @ np.array(skill.embedding))
+            if sim >= threshold:
+                # Symmetric: add both directions with cooc=0 (weight=0 means no co-occurrence yet)
+                self._ppr_graph.add_cooccurrence(new_skill.skill_id, skill.skill_id, sim=sim, weight=0)
+                self._ppr_graph.add_cooccurrence(skill.skill_id, new_skill.skill_id, sim=sim, weight=0)
+                print(f"[SkillLibrary] Sim edge: {new_skill.name} ↔ {skill.name} (sim={sim:.2f})")
     
     def _generate_id(self, code: str) -> str:
         """Generate a unique ID for a skill based on code hash."""
@@ -478,7 +544,7 @@ class SkillLibrary:
         if not to_encode:
             return
         texts = [
-            f"{s.name} {s.description} {s.code[:200]}" for s in to_encode
+            f"{s.name} {s.description}" for s in to_encode
         ]
         embeddings = self._embedder.encode(texts)
         for skill, emb in zip(to_encode, embeddings):
@@ -514,19 +580,21 @@ class SkillLibrary:
         return [valid[i] for i in top_idx]
 
     def retrieve_by_embedding_with_ppr(
-        self, query: str, top_k: int = 5
+        self, query: str, top_k: int = 5, alpha: float = 0.5
     ) -> List[Skill]:
         """
         Two-stage retrieval:
           Stage 1 — Embedding similarity to find seed skills.
           Stage 2 — PPR on the co-occurrence graph to surface related skills.
+        `alpha` controls cooc vs sim balance in PPR edge weights (0=sim only, 1=cooc only).
         Returns merged, deduplicated top-k skills.
         """
         seed_k = max(3, top_k // 2)
         seed_skills = self.retrieve_by_embedding(query, top_k=seed_k)
         seed_ids = [s.skill_id for s in seed_skills]
+        seed_weights = {s.skill_id: s.hebbian_weight for s in seed_skills}
 
-        ppr_results = self._ppr_graph.ppr_retrieve(seed_ids, top_k=top_k)
+        ppr_results = self._ppr_graph.ppr_retrieve(seed_ids, top_k=top_k, alpha=alpha, seed_weights=seed_weights)
         ppr_ids = [sid for sid, _ in ppr_results]
 
         # Merge seeds first, then PPR expansions, dedup, cap at top_k
@@ -539,16 +607,43 @@ class SkillLibrary:
             if len(seen) >= top_k:
                 break
 
+        # If still short of top_k (e.g. graph is empty), fill with embedding results
+        if len(seen) < top_k:
+            for s in self.retrieve_by_embedding(query, top_k=top_k):
+                if s.skill_id not in seen:
+                    seen[s.skill_id] = s
+                if len(seen) >= top_k:
+                    break
+
         return list(seen.values())[:top_k]
 
     def record_cooccurrence(self, skill_ids: List[str]):
         """
         Record ordered co-occurrence of skills from a completed run.
-        Updates the PPR graph and persists to file.
+        Computes pairwise cosine similarities (if embeddings exist) and passes
+        them to the PPR graph so edges carry both cooc and sim information.
         """
         if len(skill_ids) < 2:
             return
-        self._ppr_graph.record_run_sequence(skill_ids)
+
+        import numpy as np
+
+        # Compute pairwise cosine sims for the window pairs
+        sims: Dict[Tuple[str, str], float] = {}
+        for i, sid_a in enumerate(skill_ids):
+            for j in range(i + 1, min(i + 3, len(skill_ids))):
+                sid_b = skill_ids[j]
+                skill_a = self._skills.get(sid_a)
+                skill_b = self._skills.get(sid_b)
+                if (skill_a and skill_b
+                        and skill_a.embedding is not None
+                        and skill_b.embedding is not None):
+                    sim = float(
+                        np.array(skill_a.embedding) @ np.array(skill_b.embedding)
+                    )
+                    sims[(sid_a, sid_b)] = max(0.0, sim)  # clamp negative to 0
+
+        self._ppr_graph.record_run_sequence(skill_ids, sims=sims)
         self._save_to_file()
         print(f"[SkillLibrary] Recorded co-occurrence for {len(skill_ids)} skills")
 
@@ -571,7 +666,7 @@ class SkillLibrary:
           3. Top-K by weight  (final fallback when no tags either)
         """
         if query and self._embedder.is_available():
-            skills = self.retrieve_by_embedding_with_ppr(query, top_k=max_skills)
+            skills = self.retrieve_by_embedding_with_ppr(query, top_k=max_skills, alpha=0.5)
             if not skills:
                 skills = self.retrieve_by_tags(tags or [], top_k=max_skills)
         elif tags:
@@ -591,5 +686,120 @@ class SkillLibrary:
 
         return "\n".join(lines)
     
+    # ------------------------------------------------------------------ #
+    # Visualisation                                                         #
+    # ------------------------------------------------------------------ #
+
+    def visualize_skill_graph(
+        self,
+        output_path: str = "skill_graph.html",
+        alpha: float = 0.5,
+        min_edge_weight: float = 0.0,
+        show_isolated: bool = True,
+    ) -> str:
+        """
+        Render the PPR skill graph as an interactive HTML file using pyvis.
+
+        Node size   ~ hebbian_weight (more reliable = larger)
+        Node color  ~ tag category (each unique primary tag gets a distinct color)
+        Edge width  ~ combined edge weight (alpha * norm_cooc + (1-alpha) * sim)
+        Edge label  ~ "cooc=N  sim=0.xx"
+
+        Args:
+            output_path:    Where to save the HTML file.
+            alpha:          Same alpha used for edge weight combination.
+            min_edge_weight: Edges below this combined weight are hidden.
+
+        Returns:
+            Absolute path to the saved HTML file.
+        """
+        try:
+            from pyvis.network import Network
+        except ImportError:
+            raise ImportError(
+                "pyvis is required for skill graph visualisation. "
+                "Install it with: pip install pyvis"
+            )
+
+        import numpy as np
+
+        G = self._ppr_graph._get_graph(alpha)
+
+        net = Network(
+            height="800px", width="100%",
+            bgcolor="#1a1a2e", font_color="white",
+            directed=True,
+        )
+        net.barnes_hut(gravity=-8000, central_gravity=0.3, spring_length=120)
+
+        # Assign a colour per primary tag
+        tag_colors = {
+            "clustering":      "#e74c3c",
+            "preprocessing":   "#3498db",
+            "evaluation":      "#2ecc71",
+            "visualization":   "#f39c12",
+            "data_loading":    "#9b59b6",
+            "quality_control": "#1abc9c",
+            "hvg":             "#e67e22",
+            "spatial_analysis":"#e91e63",
+            "io":              "#607d8b",
+            "general":         "#95a5a6",
+        }
+
+        # Optionally add isolated skills (no edges yet) as standalone nodes
+        if show_isolated:
+            for skill_id in self._skills:
+                if skill_id not in G.nodes():
+                    G.add_node(skill_id)
+
+        # Add nodes
+        for node_id in G.nodes():
+            skill = self._skills.get(node_id)
+            if skill is None:
+                continue
+            primary_tag = skill.tags[0] if skill.tags else "general"
+            color = tag_colors.get(primary_tag, "#95a5a6")
+            size = 10 + 30 * skill.hebbian_weight  # 10–40 px
+            label = skill.name[:24]
+            title = (
+                f"<b>{skill.name}</b><br>"
+                f"Tags: {', '.join(skill.tags)}<br>"
+                f"Hebbian weight: {skill.hebbian_weight:.2f}<br>"
+                f"Reliability: {skill.reliability:.0%}<br>"
+                f"<pre style='font-size:10px'>{skill.code[:300]}</pre>"
+            )
+            net.add_node(
+                node_id, label=label, title=title,
+                color=color, size=float(size),
+            )
+
+        # Add edges
+        max_cooc = max((e["cooc"] for e in self._ppr_graph._edges.values()), default=0) or 1.0
+
+        for (u, v), e in self._ppr_graph._edges.items():
+            if u not in G.nodes() or v not in G.nodes():
+                continue
+            norm_cooc = float(np.tanh(3.0 * e["cooc"] / max_cooc))
+            combined = alpha * norm_cooc + (1.0 - alpha) * e["sim"]
+            if combined < min_edge_weight:
+                continue
+            width = 1.0 + 6.0 * combined  # 1–7 px
+            title = f"cooc={int(e['cooc'])}  sim={e['sim']:.2f}  combined={combined:.2f}"
+            net.add_edge(u, v, width=float(width), title=title, arrows="to")
+
+        # Legend as a detached node cluster (top-left, fixed)
+        legend_x, legend_y = -800, -400
+        for i, (tag, color) in enumerate(tag_colors.items()):
+            net.add_node(
+                f"__legend_{tag}", label=tag,
+                color=color, size=8,
+                x=legend_x, y=legend_y + i * 40,
+                physics=False, font={"size": 10},
+            )
+
+        net.save_graph(output_path)
+        print(f"[SkillLibrary] Skill graph saved to: {output_path}")
+        return os.path.abspath(output_path)
+
     def __len__(self) -> int:
         return len(self._skills)

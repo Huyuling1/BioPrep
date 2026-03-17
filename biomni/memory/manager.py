@@ -147,6 +147,13 @@ class MemoryManager:
                 for sid, sdata in saved_skills["skills"].items():
                     if sid not in self._skill_library._skills:
                         self._skill_library._skills[sid] = Skill.from_dict(sdata)
+                if "ppr_graph" in saved_skills:
+                    from biomni.memory.skill_library import PPRSkillGraph
+                    restored_graph = PPRSkillGraph.from_dict(saved_skills["ppr_graph"])
+                    for key, edge in restored_graph._edges.items():
+                        if key not in self._skill_library._ppr_graph._edges:
+                            self._skill_library._ppr_graph._edges[key] = edge
+                    self._skill_library._ppr_graph._graph_cache.clear()
                 print(f"[MemoryManager] Restored {len(saved_skills['skills'])} skills from persistence")
         except Exception as e:
             print(f"[MemoryManager] Warning: Failed to restore skills: {e}")
@@ -687,7 +694,8 @@ class MemoryManager:
         try:
             # Save skills
             skills_data = {
-                "skills": {sid: s.to_dict() for sid, s in self._skill_library._skills.items()}
+                "skills": {sid: s.to_dict() for sid, s in self._skill_library._skills.items()},
+                "ppr_graph": self._skill_library._ppr_graph.to_dict(),
             }
             self._persistence.save_skills(skills_data)
             

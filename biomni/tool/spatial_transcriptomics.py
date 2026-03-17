@@ -11,7 +11,7 @@ import h5py
 from sklearn.cluster import KMeans
 from sklearn.metrics import adjusted_rand_score
 
-def evaluate_preprocessing_via_stagate(
+def evaluate_preprocessing_via_stagateclustering(
     data_path: str, 
     ari_threshold: float = 0.3, 
     ground_truth_col: str = "Ground_Truth", 

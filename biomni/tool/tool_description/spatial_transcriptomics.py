@@ -40,7 +40,7 @@ description = [
     },
     {
         "description": "Evaluate the quality of single-cell or spatial transcriptomics data preprocessing via the STAGATE spatial graph clustering task. It calculates the Adjusted Rand Index (ARI) against ground truth labels. Returns a dictionary with status, ARI score, and execution logs.",
-        "name": "evaluate_preprocessing_via_stagate",
+        "name": "evaluate_preprocessing_via_stagateclustering",
         "optional_parameters": [
             {
                 "default": "Ground_Truth",
