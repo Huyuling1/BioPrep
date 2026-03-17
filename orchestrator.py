@@ -833,6 +833,7 @@ def launch_clustering_preprocessing():
     """Preprocess spatial transcriptomics data for downstream clustering tasks."""
     current_datetime = datetime.datetime.now().strftime("%Y%m%d_%H%M")
     base_path = "/home/huyuling/eva_Biomni/Biomni/integrated_data"
+    preprocess_path = "/home/huyuling/eva_Biomni/Biomni/preprocessed_data"
 
     log_filename = f"{base_path}/run_log_cluster_{current_datetime}.txt"
     logger = DualLogger(log_filename)
@@ -849,17 +850,17 @@ def launch_clustering_preprocessing():
 
         user_query = f"""
 You are an expert computational biologist agent specializing in spatial transcriptomics. 
-Your task is to preprocess the raw spatial transcriptomics dataset located at [{base_path}/DLPFC151676.h5ad] to prepare it for downstream spatial clustering.
+Your task is to preprocess the raw spatial transcriptomics dataset located at {base_path} to prepare it for downstream spatial clustering.
 
 Goal:
 - Phase 1: Preprocessing. Perform standard spatial transcriptomics preprocessing (e.g., QC, normalization, log-transformation, and highly variable gene selection) to optimize the data for spatial clustering. 
-  Save the processed AnnData object as: {base_path}/DLPFC151676_process_{current_datetime}.h5ad
+  Save the processed AnnData object as: {preprocess_path}/{current_datetime}.h5ad
 - Phase 2: Evaluation. Validate your preprocessing strategy via evalutation tool. The processed data must achieve an Adjusted Rand Index (ARI) of >= 0.3.
 
 Using tool for evaluation (if tool is unavailable, report the error and stop):
 - SELECT and INVOKE the appropriate evaluation tool using the following JSON arguments:
 {{
-  "data_path": "{base_path}/DLPFC151676_process_{current_datetime}.h5ad",
+  "data_path": "{preprocess_path}/{current_datetime}.h5ad",
   "ari_threshold": 0.3,
   "ground_truth_col": "Ground_Truth",
   "n_clusters": 7,
