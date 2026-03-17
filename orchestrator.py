@@ -835,7 +835,7 @@ def launch_clustering_preprocessing():
     base_path = "/home/huyuling/eva_Biomni/Biomni/integrated_data"
     preprocess_path = "/home/huyuling/eva_Biomni/Biomni/preprocessed_data"
 
-    log_filename = f"{base_path}/run_log_cluster_{current_datetime}.txt"
+    log_filename = f"{preprocess_path}/run_log_cluster_{current_datetime}.txt"
     logger = DualLogger(log_filename)
     original_stdout, original_stderr = sys.stdout, sys.stderr
     sys.stdout = logger
@@ -850,7 +850,7 @@ def launch_clustering_preprocessing():
 
         user_query = f"""
 You are an expert computational biologist agent specializing in spatial transcriptomics. 
-Your task is to preprocess the raw spatial transcriptomics dataset located at {base_path} to prepare it for downstream spatial clustering.
+Your task is to preprocess the raw spatial transcriptomics dataset located at {base_path}/DLPFC151507.h5ad to prepare it for downstream spatial clustering.
 
 Goal:
 - Phase 1: Preprocessing. Perform standard spatial transcriptomics preprocessing (e.g., QC, normalization, log-transformation, and highly variable gene selection) to optimize the data for spatial clustering. 
