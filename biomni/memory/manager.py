@@ -700,6 +700,9 @@ class MemoryManager:
         if self._current_run_skill_ids:
             self._skill_library.record_cooccurrence(self._current_run_skill_ids)
             self._current_run_skill_ids.clear()
+        self._skill_library._run_new_skill_ids.clear()  # Reset run tracking
+        self._eval_snapshot_idx = 0
+        self._run_best_metric = 0.0
 
         # 3. Apply Hebbian updates to knowledge graph
         if self._session_accessed_nodes:
@@ -747,12 +750,14 @@ class MemoryManager:
     def finalize(self, status: Literal["completed", "failed"] = "completed"):
         """
         Finalize the memory session.
-        
+
         Called at the end of run_once() to ensure all memory is persisted.
-        
+
         Args:
             status: Final status of the session (default: "completed")
         """
+        if status == "failed":
+            self._skill_library.rollback_new_skills()
         self.consolidate(persist=True)
         
         # End the session

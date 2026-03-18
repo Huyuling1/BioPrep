@@ -137,14 +137,15 @@ class PPRSkillGraph:
     # Graph mutations                                                       #
     # ------------------------------------------------------------------ #
 
-    def add_cooccurrence(self, from_id: str, to_id: str, weight: float = 1.0):
+    def add_cooccurrence(self, from_id: str, to_id: str, sim: float = 0.0, weight: float = 1.0):
         """
         Increment co-occurrence count between two skill IDs.
-        Sim edges are managed separately by SkillLibrary._build_sim_edges_for_new_skill.
+        `sim` is only used when initializing a new edge (e.g. from _build_sim_edges_for_new_skill).
+        Subsequent cooc-only calls leave sim unchanged.
         """
         key = (from_id, to_id)
         if key not in self._edges:
-            self._edges[key] = {"cooc": 0.0, "sim": 0.0}
+            self._edges[key] = {"cooc": 0.0, "sim": float(sim)}
         self._edges[key]["cooc"] += weight
         self._graph_cache.clear()  # Invalidate all cached graphs
 
@@ -270,6 +271,7 @@ class SkillLibrary:
         self._storage_path = storage_path
         self._embedder = EmbeddingRetriever()
         self._ppr_graph = PPRSkillGraph()
+        self._run_new_skill_ids: List[str] = []  # Track new skills added this run
 
         if storage_path and os.path.exists(storage_path):
             self._load_from_file()
@@ -331,6 +333,7 @@ class SkillLibrary:
         )
 
         self._skills[skill_id] = skill
+        self._run_new_skill_ids.append(skill_id)
         skill.reinforce(success=True)  # Count the first successful extraction
         self._build_sim_edges_for_new_skill(skill, threshold=sim_edge_threshold)
         self._save_to_file()
@@ -619,6 +622,19 @@ class SkillLibrary:
                     break
 
         return list(seen.values())[:top_k]
+
+    def rollback_new_skills(self):
+        """Remove all skills added in the current run (call on task failure)."""
+        for sid in self._run_new_skill_ids:
+            self._skills.pop(sid, None)
+            keys_to_del = [k for k in self._ppr_graph._edges if sid in k]
+            for k in keys_to_del:
+                del self._ppr_graph._edges[k]
+        if self._run_new_skill_ids:
+            print(f"[SkillLibrary] Rolled back {len(self._run_new_skill_ids)} new skills (task failed)")
+            self._run_new_skill_ids.clear()
+            self._ppr_graph._graph_cache.clear()
+            self._save_to_file()
 
     def record_cooccurrence(self, skill_ids: List[str]):
         """
