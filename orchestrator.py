@@ -713,6 +713,9 @@ def run_with_reflection(user_query: str, max_rounds: int = 3, workspace_path: st
 
                 if best_metric_name != "unknown":
                     performance_delta = current_metric_value - best_metric_value
+                    # Update skill reliability_score with this round's delta (before consolidate)
+                    if _memory_manager:
+                        _memory_manager.update_run_performance(performance_delta, current_metric_name)
                     if performance_delta > 0:
                         # Performance improved - save this as new best
                         print(f"[Orchestrator] ✓ Performance IMPROVED: {current_metric_name} {best_metric_value:.4f} → {current_metric_value:.4f} (Δ={performance_delta:+.4f})")
@@ -896,7 +899,7 @@ Output Sections (Strict Order):
 def launch_data_integration(folder_name: str):
     """Integrate raw spatial transcriptomics files into a single AnnData h5ad object."""
     base_path = "/home/huyuling/eva_Biomni/Biomni/raw_data"
-    merged_path = "/home/huyuling/eva_Biomni/Biomni/integrated_data"
+    merged_path = "/home/huyuling/eva_Biomni/Biomni/integrated_data_origin"
     current_datetime = datetime.datetime.now().strftime("%Y%m%d_%H%M")
 
     log_filename = f"{merged_path}/run_log_{folder_name}_{current_datetime}.txt"

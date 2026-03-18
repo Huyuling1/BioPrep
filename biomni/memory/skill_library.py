@@ -30,7 +30,7 @@ class Skill:
     tags: List[str] = field(default_factory=list)
     success_count: int = 0
     fail_count: int = 0
-    hebbian_weight: float = 0.5  # Initial neutral weight
+    reliability_score: float = 0.5  # Initial neutral weight
     created_at: str = field(default_factory=lambda: datetime.now().isoformat())
     last_used_at: Optional[str] = None
     # Performance-aware fields for reflection learning
@@ -66,13 +66,13 @@ class Skill:
         """
         if success:
             self.success_count += 1
-            self.hebbian_weight += learning_rate * (1.0 - self.hebbian_weight)
+            self.reliability_score += learning_rate * (1.0 - self.reliability_score)
         else:
             self.fail_count += 1
-            self.hebbian_weight -= learning_rate * self.hebbian_weight
+            self.reliability_score -= learning_rate * self.reliability_score
         
         # Clamp to [0.1, 0.95]
-        self.hebbian_weight = max(0.1, min(0.95, self.hebbian_weight))
+        self.reliability_score = max(0.1, min(0.95, self.reliability_score))
         self.last_used_at = datetime.now().isoformat()
 
 
@@ -137,28 +137,26 @@ class PPRSkillGraph:
     # Graph mutations                                                       #
     # ------------------------------------------------------------------ #
 
-    def add_cooccurrence(self, from_id: str, to_id: str, sim: float = 0.0, weight: float = 1.0):
+    def add_cooccurrence(self, from_id: str, to_id: str, weight: float = 1.0):
         """
         Increment co-occurrence count between two skill IDs.
-        `sim` is stored only on the first encounter; subsequent calls only update cooc.
+        Sim edges are managed separately by SkillLibrary._build_sim_edges_for_new_skill.
         """
         key = (from_id, to_id)
         if key not in self._edges:
-            self._edges[key] = {"cooc": 0.0, "sim": float(sim)}
+            self._edges[key] = {"cooc": 0.0, "sim": 0.0}
         self._edges[key]["cooc"] += weight
         self._graph_cache.clear()  # Invalidate all cached graphs
 
-    def record_run_sequence(self, skill_ids: List[str], sims: Optional[Dict[Tuple[str, str], float]] = None):
+    def record_run_sequence(self, skill_ids: List[str]):
         """
         Record co-occurrences from an ordered list of skills used in one run.
         Uses a window of 2: skill[i] → skill[i+1] and skill[i] → skill[i+2].
-        `sims` is an optional dict mapping (from_id, to_id) -> cosine_sim.
+        Sim edges are managed separately by SkillLibrary._build_sim_edges_for_new_skill.
         """
-        sims = sims or {}
         for i, sid in enumerate(skill_ids):
             for j in range(i + 1, min(i + 3, len(skill_ids))):
-                pair = (sid, skill_ids[j])
-                self.add_cooccurrence(sid, skill_ids[j], sim=sims.get(pair, 0.0))
+                self.add_cooccurrence(sid, skill_ids[j])
 
     # ------------------------------------------------------------------ #
     # PPR retrieval                                                         #
@@ -186,7 +184,7 @@ class PPRSkillGraph:
         """
         Run Personalized PageRank seeded on seed_ids.
         `alpha` controls cooc vs sim weight when building the graph.
-        `seed_weights` maps seed skill_id -> hebbian_weight; used to bias
+        `seed_weights` maps seed skill_id -> reliability_score; used to bias
         the personalization vector toward historically reliable seeds.
         Returns top_k (skill_id, score) pairs, excluding seeds themselves.
         """
@@ -309,14 +307,20 @@ class SkillLibrary:
         description: str = "",
         tags: List[str] = None,
         sim_edge_threshold: float = 0.75,
+        performance_delta: float = 0.0,
     ) -> Skill:
         """Add a new skill to the library."""
         skill_id = self._generate_id(code)
 
         if skill_id in self._skills:
-            # Skill already exists, reinforce instead
-            self._skills[skill_id].reinforce(success=True)
-            return self._skills[skill_id]
+            # Skill already exists: reinforce and apply performance delta
+            skill = self._skills[skill_id]
+            skill.reinforce(success=True)
+            if performance_delta > 0:
+                skill.reliability_score = min(0.95, skill.reliability_score + 0.1 * performance_delta)
+            elif performance_delta < 0:
+                skill.reliability_score = max(0.1, skill.reliability_score + 0.05 * performance_delta)
+            return skill
 
         skill = Skill(
             skill_id=skill_id,
@@ -377,13 +381,13 @@ class SkillLibrary:
                 matching.append(skill)
         
         # Sort by Hebbian weight (descending)
-        matching.sort(key=lambda s: s.hebbian_weight, reverse=True)
+        matching.sort(key=lambda s: s.reliability_score, reverse=True)
         return matching[:top_k]
     
     def retrieve_top_k(self, k: int = 5) -> List[Skill]:
         """Retrieve top-k skills by Hebbian weight."""
         skills = list(self._skills.values())
-        skills.sort(key=lambda s: s.hebbian_weight, reverse=True)
+        skills.sort(key=lambda s: s.reliability_score, reverse=True)
         return skills[:k]
     
     def search(self, query: str, top_k: int = 5) -> List[Skill]:
@@ -404,7 +408,7 @@ class SkillLibrary:
                 matching.append((score, skill))
         
         # Sort by score then Hebbian weight
-        matching.sort(key=lambda x: (x[0], x[1].hebbian_weight), reverse=True)
+        matching.sort(key=lambda x: (x[0], x[1].reliability_score), reverse=True)
         return [s for _, s in matching[:top_k]]
     
     def reinforce(self, skill_id: str, success: bool):
@@ -417,7 +421,7 @@ class SkillLibrary:
         """Remove skills with very low Hebbian weight."""
         to_remove = [
             sid for sid, skill in self._skills.items()
-            if skill.hebbian_weight < threshold and skill.success_count + skill.fail_count > 3
+            if skill.reliability_score < threshold and skill.success_count + skill.fail_count > 3
         ]
         for sid in to_remove:
             del self._skills[sid]
@@ -484,16 +488,14 @@ class SkillLibrary:
             code=code,
             description=step_description,
             tags=tags,
+            performance_delta=performance_delta,
         )
-        
-        # Update performance-aware fields
+
+        # Update performance-aware metadata fields
         if skill:
             skill.performance_delta = performance_delta
             skill.performance_metric = performance_metric
             skill.associated_reflection = reflection_hint
-            # Boost Hebbian weight if performance improved
-            if performance_delta > 0:
-                skill.hebbian_weight = min(0.95, skill.hebbian_weight + 0.1 * performance_delta)
             self._save_to_file()
         
         return skill
@@ -544,7 +546,7 @@ class SkillLibrary:
         if not to_encode:
             return
         texts = [
-            f"{s.name} {s.description}" for s in to_encode
+            f"{s.description}" for s in to_encode
         ]
         embeddings = self._embedder.encode(texts)
         for skill, emb in zip(to_encode, embeddings):
@@ -555,7 +557,7 @@ class SkillLibrary:
         """
         Retrieve skills by cosine similarity to `query`.
         Falls back to tag-based retrieval when embeddings are unavailable.
-        Score = 0.7 * cosine_sim + 0.3 * hebbian_weight.
+        Score = 0.7 * cosine_sim + 0.3 * reliability_score.
         """
         import numpy as np
 
@@ -573,7 +575,7 @@ class SkillLibrary:
         skill_vecs = np.array([s.embedding for s in valid])    # (N, D)
         sims = skill_vecs @ query_vec                          # cosine sim (normalised)
 
-        hebbian = np.array([s.hebbian_weight for s in valid])
+        hebbian = np.array([s.reliability_score for s in valid])
         scores = 0.7 * sims + 0.3 * hebbian
 
         top_idx = np.argsort(scores)[::-1][:top_k]
@@ -592,7 +594,7 @@ class SkillLibrary:
         seed_k = max(3, top_k // 2)
         seed_skills = self.retrieve_by_embedding(query, top_k=seed_k)
         seed_ids = [s.skill_id for s in seed_skills]
-        seed_weights = {s.skill_id: s.hebbian_weight for s in seed_skills}
+        seed_weights = {s.skill_id: s.reliability_score for s in seed_skills}
 
         ppr_results = self._ppr_graph.ppr_retrieve(seed_ids, top_k=top_k, alpha=alpha, seed_weights=seed_weights)
         ppr_ids = [sid for sid, _ in ppr_results]
@@ -620,32 +622,36 @@ class SkillLibrary:
     def record_cooccurrence(self, skill_ids: List[str]):
         """
         Record ordered co-occurrence of skills from a completed run.
-        Computes pairwise cosine similarities (if embeddings exist) and passes
-        them to the PPR graph so edges carry both cooc and sim information.
+        Sim edges are already built by _build_sim_edges_for_new_skill() when
+        each skill is added; here we only increment cooc counts.
         """
         if len(skill_ids) < 2:
             return
 
-        import numpy as np
-
-        # Compute pairwise cosine sims for the window pairs
-        sims: Dict[Tuple[str, str], float] = {}
-        for i, sid_a in enumerate(skill_ids):
-            for j in range(i + 1, min(i + 3, len(skill_ids))):
-                sid_b = skill_ids[j]
-                skill_a = self._skills.get(sid_a)
-                skill_b = self._skills.get(sid_b)
-                if (skill_a and skill_b
-                        and skill_a.embedding is not None
-                        and skill_b.embedding is not None):
-                    sim = float(
-                        np.array(skill_a.embedding) @ np.array(skill_b.embedding)
-                    )
-                    sims[(sid_a, sid_b)] = max(0.0, sim)  # clamp negative to 0
-
-        self._ppr_graph.record_run_sequence(skill_ids, sims=sims)
+        self._ppr_graph.record_run_sequence(skill_ids)
         self._save_to_file()
         print(f"[SkillLibrary] Recorded co-occurrence for {len(skill_ids)} skills")
+
+    def update_run_performance(
+        self,
+        skill_ids: List[str],
+        performance_delta: float,
+        performance_metric: str = "ari",
+    ):
+        """
+        Retroactively update reliability_score for all skills used in the current run.
+        Called after the evaluator produces a performance delta for the round.
+        """
+        for skill_id in skill_ids:
+            skill = self._skills.get(skill_id)
+            if skill:
+                if performance_delta > 0:
+                    skill.reliability_score = min(0.95, skill.reliability_score + 0.1 * performance_delta)
+                elif performance_delta < 0:
+                    skill.reliability_score = max(0.1, skill.reliability_score + 0.05 * performance_delta)
+                skill.performance_delta = performance_delta
+                skill.performance_metric = performance_metric
+        self._save_to_file()
 
     # ------------------------------------------------------------------ #
     # Prompt context generation                                            #
@@ -700,7 +706,7 @@ class SkillLibrary:
         """
         Render the PPR skill graph as an interactive HTML file using pyvis.
 
-        Node size   ~ hebbian_weight (more reliable = larger)
+        Node size   ~ reliability_score (more reliable = larger)
         Node color  ~ tag category (each unique primary tag gets a distinct color)
         Edge width  ~ combined edge weight (alpha * norm_cooc + (1-alpha) * sim)
         Edge label  ~ "cooc=N  sim=0.xx"
@@ -722,6 +728,8 @@ class SkillLibrary:
             )
 
         import numpy as np
+        import random
+        import hashlib
 
         G = self._ppr_graph._get_graph(alpha)
 
@@ -732,19 +740,17 @@ class SkillLibrary:
         )
         net.barnes_hut(gravity=-8000, central_gravity=0.3, spring_length=120)
 
-        # Assign a colour per primary tag
-        tag_colors = {
-            "clustering":      "#e74c3c",
-            "preprocessing":   "#3498db",
-            "evaluation":      "#2ecc71",
-            "visualization":   "#f39c12",
-            "data_loading":    "#9b59b6",
-            "quality_control": "#1abc9c",
-            "hvg":             "#e67e22",
-            "spatial_analysis":"#e91e63",
-            "io":              "#607d8b",
-            "general":         "#95a5a6",
-        }
+        def _skill_color(skill_id: str) -> str:
+            """Deterministic random color per skill based on its ID."""
+            h = int(hashlib.md5(skill_id.encode()).hexdigest()[:6], 16)
+            r = (h >> 16) & 0xFF
+            g = (h >> 8) & 0xFF
+            b = h & 0xFF
+            # Brighten to avoid dark colors on dark background
+            r = min(255, r + 80)
+            g = min(255, g + 80)
+            b = min(255, b + 80)
+            return f"#{r:02x}{g:02x}{b:02x}"
 
         # Optionally add isolated skills (no edges yet) as standalone nodes
         if show_isolated:
@@ -757,15 +763,16 @@ class SkillLibrary:
             skill = self._skills.get(node_id)
             if skill is None:
                 continue
-            primary_tag = skill.tags[0] if skill.tags else "general"
-            color = tag_colors.get(primary_tag, "#95a5a6")
-            size = 10 + 30 * skill.hebbian_weight  # 10–40 px
-            label = skill.name[:24]
+            color = _skill_color(node_id)
+            size = 15 + 35 * skill.reliability_score  # 15–50 px
+            tags_line = ", ".join(skill.tags) if skill.tags else "general"
+            # Label: tags on first line, reliability_score centered below
+            label = f"{tags_line}\n{skill.reliability_score:.2f}"
             title = (
                 f"<b>{skill.name}</b><br>"
-                f"Tags: {', '.join(skill.tags)}<br>"
-                f"Hebbian weight: {skill.hebbian_weight:.2f}<br>"
-                f"Reliability: {skill.reliability:.0%}<br>"
+                f"Tags: {tags_line}<br>"
+                f"Reliability score: {skill.reliability_score:.2f}<br>"
+                f"Success rate: {skill.reliability:.0%}<br>"
                 f"<pre style='font-size:10px'>{skill.code[:300]}</pre>"
             )
             net.add_node(
@@ -823,16 +830,6 @@ class SkillLibrary:
                         net.add_edge(v, u, width=float(width_r), title=title_r,
                                      label=edge_label_r, arrows="to")
                     processed_pairs.add((v, u))
-
-        # Legend as a detached node cluster (top-left, fixed)
-        legend_x, legend_y = -800, -400
-        for i, (tag, color) in enumerate(tag_colors.items()):
-            net.add_node(
-                f"__legend_{tag}", label=tag,
-                color=color, size=8,
-                x=legend_x, y=legend_y + i * 40,
-                physics=False, font={"size": 10},
-            )
 
         net.save_graph(output_path)
         print(f"[SkillLibrary] Skill graph saved to: {output_path}")

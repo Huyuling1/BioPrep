@@ -375,6 +375,13 @@ class MemoryManager:
                 print(f"[MemoryManager] Extracted skill: {skill.name}")
                 # Track for PPR co-occurrence recording at end of run
                 self._current_run_skill_ids.append(skill.skill_id)
+        elif extract_skill and not success and code:
+            # Penalize existing skill if the same code was reused but failed
+            skill_id = self._skill_library._generate_id(code)
+            existing = self._skill_library.get_skill(skill_id)
+            if existing:
+                existing.reinforce(success=False)
+                print(f"[MemoryManager] Penalized skill: {existing.name} (execution failed)")
         
         # 3. Track accessed knowledge nodes for Hebbian update
         if step_description:
@@ -646,10 +653,21 @@ class MemoryManager:
         _, delta = self.was_performance_improved(metric_key)
         return delta
     
+    def update_run_performance(self, performance_delta: float, metric: str = "ari"):
+        """
+        Retroactively update reliability_score for all skills extracted in the current run.
+        Must be called BEFORE consolidate() which clears _current_run_skill_ids.
+        """
+        if self._current_run_skill_ids:
+            self._skill_library.update_run_performance(
+                self._current_run_skill_ids, performance_delta, metric
+            )
+            print(f"[MemoryManager] Updated {len(self._current_run_skill_ids)} skills with performance_delta={performance_delta:+.4f}")
+
     # ========================================================================
     # Memory Evolution (Consolidation, Forgetting, Plasticity)
     # ========================================================================
-    
+
     def consolidate(self, persist: bool = True):
         """
         Perform memory consolidation (State Consolidation).

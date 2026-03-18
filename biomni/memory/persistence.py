@@ -264,7 +264,7 @@ class SQLiteBackend(StorageBackend):
                     tags TEXT,  -- JSON array
                     success_count INTEGER DEFAULT 0,
                     fail_count INTEGER DEFAULT 0,
-                    hebbian_weight REAL,
+                    reliability_score REAL,
                     created_at TEXT,
                     last_used_at TEXT
                 );
@@ -376,7 +376,7 @@ class SQLiteBackend(StorageBackend):
                 self._conn.execute("""
                     INSERT OR REPLACE INTO skills 
                     (skill_id, name, code, description, tags, success_count, 
-                     fail_count, hebbian_weight, created_at, last_used_at)
+                     fail_count, reliability_score, created_at, last_used_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (
                     skill["skill_id"],
@@ -386,7 +386,7 @@ class SQLiteBackend(StorageBackend):
                     json.dumps(skill.get("tags", [])),
                     skill.get("success_count", 0),
                     skill.get("fail_count", 0),
-                    skill.get("hebbian_weight", 0.5),
+                    skill.get("reliability_score", 0.5),
                     skill.get("created_at"),
                     skill.get("last_used_at"),
                 ))
@@ -404,7 +404,7 @@ class SQLiteBackend(StorageBackend):
         cur = self._conn.execute(f"""
             SELECT * FROM skills 
             WHERE {conditions}
-            ORDER BY hebbian_weight DESC, success_count DESC
+            ORDER BY reliability_score DESC, success_count DESC
             LIMIT ?
         """, params + [limit])
         
