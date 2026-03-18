@@ -331,6 +331,7 @@ class SkillLibrary:
         )
 
         self._skills[skill_id] = skill
+        skill.reinforce(success=True)  # Count the first successful extraction
         self._build_sim_edges_for_new_skill(skill, threshold=sim_edge_threshold)
         self._save_to_file()
         return skill

@@ -417,6 +417,11 @@ def run_once(user_query: str, workspace_path: str = ".", run_logger: Optional[Ru
                     # Send evaluation metrics to memory for Reflector
                     if metrics:
                         _memory_manager.send_evaluation(metrics)
+                    # Update skill reliability_score vs run best after each evaluate
+                    if metrics:
+                        metric_name, metric_value = _detect_primary_metric(metrics)
+                        if metric_name != "unknown":
+                            _memory_manager.update_run_performance(metric_value, metric_name)
                 
                 print("[Evaluator] feedback:", step_feedback)
                 
@@ -713,9 +718,6 @@ def run_with_reflection(user_query: str, max_rounds: int = 3, workspace_path: st
 
                 if best_metric_name != "unknown":
                     performance_delta = current_metric_value - best_metric_value
-                    # Update skill reliability_score with this round's delta (before consolidate)
-                    if _memory_manager:
-                        _memory_manager.update_run_performance(performance_delta, current_metric_name)
                     if performance_delta > 0:
                         # Performance improved - save this as new best
                         print(f"[Orchestrator] ✓ Performance IMPROVED: {current_metric_name} {best_metric_value:.4f} → {current_metric_value:.4f} (Δ={performance_delta:+.4f})")

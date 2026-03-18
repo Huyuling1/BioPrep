@@ -134,6 +134,10 @@ class MemoryManager:
 
         # Ordered list of skill_ids extracted in this run (for PPR co-occurrence)
         self._current_run_skill_ids: List[str] = []
+        # Snapshot index: skills before this index have already been updated with performance delta
+        self._eval_snapshot_idx: int = 0
+        # Best metric value seen so far within this run (for per-evaluate delta)
+        self._run_best_metric: float = 0.0
 
         # Track per-round metrics for performance comparison
         self._round_metrics: List[Dict[str, Any]] = []
@@ -653,16 +657,21 @@ class MemoryManager:
         _, delta = self.was_performance_improved(metric_key)
         return delta
     
-    def update_run_performance(self, performance_delta: float, metric: str = "ari"):
+    def update_run_performance(self, current_metric_value: float, metric: str = "ari"):
         """
-        Retroactively update reliability_score for all skills extracted in the current run.
+        Update reliability_score for skills extracted since the last evaluate call.
+        Delta = current_metric_value - run_best_metric (historical best within this run).
         Must be called BEFORE consolidate() which clears _current_run_skill_ids.
         """
-        if self._current_run_skill_ids:
-            self._skill_library.update_run_performance(
-                self._current_run_skill_ids, performance_delta, metric
-            )
-            print(f"[MemoryManager] Updated {len(self._current_run_skill_ids)} skills with performance_delta={performance_delta:+.4f}")
+        new_skill_ids = self._current_run_skill_ids[self._eval_snapshot_idx:]
+        if new_skill_ids:
+            delta = current_metric_value - self._run_best_metric
+            self._skill_library.update_run_performance(new_skill_ids, delta, metric)
+            print(f"[MemoryManager] Updated {len(new_skill_ids)} skills with performance_delta={delta:+.4f} (current={current_metric_value:.4f}, best={self._run_best_metric:.4f})")
+        # Update snapshot and best metric
+        self._eval_snapshot_idx = len(self._current_run_skill_ids)
+        if current_metric_value > self._run_best_metric:
+            self._run_best_metric = current_metric_value
 
     # ========================================================================
     # Memory Evolution (Consolidation, Forgetting, Plasticity)
