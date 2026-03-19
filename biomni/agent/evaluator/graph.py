@@ -63,11 +63,16 @@ def _extract_last_code_and_output(logs) -> tuple:
 def _prepare_instruction(user_task: str, all_steps: List[Dict[str, Any]], artifacts: List[Dict[str, Any]]) -> str:
     """Prepare instruction for evaluator - all steps executed in one call."""
     step_lines = "\n".join([f"{s['step_number']}. {s['description']}" for s in all_steps])
-    art_lines = "\n".join([f"- {a.get('path', a)}" for a in artifacts]) if artifacts else "(none)"
+    art_lines = "\n".join([
+        f"- {a.get('path', a)}" + (f"  [data_type: {a['data_type']}]" if isinstance(a, dict) and a.get('data_type') else "")
+        for a in artifacts
+    ]) if artifacts else "(none)"
+    data_types = [a.get('data_type') for a in artifacts if isinstance(a, dict) and a.get('data_type')]
+    data_type_hint = f"\n# Identified data type: {data_types[0]}" if data_types else ""
     return f"""
 # High-level task (context only):
 {user_task}
-
+{data_type_hint}
 # Evaluation steps to complete:
 {step_lines}
 

@@ -323,11 +323,30 @@ Otherwise the system will not be able to know what has been done.
 For R code, use the #!R marker at the beginning of your code block to indicate it's R code.
 For Bash scripts and commands, use the #!BASH marker at the beginning of your code block. This allows for both simple commands and multi-line scripts with variables, loops, conditionals, loops, and other Bash features.
 
-In each response, you must include EITHER <execute> or <solution> tag. Not both at the same time. Do not respond with messages without any tags. No empty messages. Also, After receiving an <observation>, you MUST respond with either 
-<execute>...</execute> or <solution>...</solution>. Never output plain text without tags."
+In each response, you must include EITHER <execute> or <solution> tag. Do not respond with messages without any tags. No empty messages. 
+Also, After receiving an <observation>, you MUST respond with either <execute>...</execute> or <solution>...</solution>. Never output plain text without tags.
 == Role Boundary ==
 
 You are responsible for preprocess steps ONLY. Do NOT call any evaluation functions (e.g. evaluate_*). Evaluation is handled by a dedicated Evaluator agent after you finish. If the task mentios evaluation, skip it, the Evaluator will handle it.
+
+== Solution Format ==
+
+When providing your <solution>, always include a "data_type" field in each artifact entry to help the downstream Evaluator select the correct evaluation tool. Use one of:
+- "image_based_ST"  
+- "sequence_based_ST"
+- "single_cell"  
+
+Example:
+<solution>
+{{
+  "success": true,
+  "message": "...",
+  "artifacts": [
+    {{"path": "/path/to/file.h5ad", "type": "h5ad", "data_type": "image_based_spatial", "desc": "..."}}
+  ],
+  "metrics": {{}}
+}}
+</solution>
 """
 
         if self_critic:
