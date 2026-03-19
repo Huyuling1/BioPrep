@@ -518,7 +518,7 @@ class SkillLibrary:
             "visualization": ["plot", "umap", "tsne", "scatter"],
             "evaluation": ["ari", "nmi", "silhouette", "metric"],
             "spatial_analysis": ["spatial", "stagate", "neighbors"],
-            "io": ["write", "save", "to_csv", "to_h5ad"],
+            "data_saving": ["write", "save", "to_csv", "to_h5ad"],
         }
         
         for tag, patterns in tag_patterns.items():
