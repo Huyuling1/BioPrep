@@ -132,7 +132,7 @@ def _has_negative(X) -> bool:
     return bool((X < 0).any())
 
 
-def eval_single_cell_integration(h5ad_path: str) -> dict:
+def evaluate_single_cell_integration(h5ad_path: str) -> dict:
     """
     Validate a single-cell RNA-seq h5ad file assembled from raw fragments.
 
@@ -197,7 +197,7 @@ def eval_single_cell_integration(h5ad_path: str) -> dict:
     return results
 
 
-def eval_image_based_integration(h5ad_path: str) -> dict:
+def evaluate_image_based_integration(h5ad_path: str) -> dict:
     """
     Validate a single-sample image-based spatial transcriptomics h5ad file
     (e.g., 10x Visium) assembled from raw fragments.
@@ -281,7 +281,7 @@ def eval_image_based_integration(h5ad_path: str) -> dict:
     return results
 
 
-def eval_sequence_based_integration(h5ad_path: str) -> dict:
+def evaluate_sequence_based_integration(h5ad_path: str) -> dict:
     """
     Validate a single-sample sequence-based spatial transcriptomics h5ad file
     (e.g., Stereo-seq, Slide-seq, HDST) assembled from raw fragments.

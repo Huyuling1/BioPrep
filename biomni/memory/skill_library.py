@@ -783,13 +783,14 @@ class SkillLibrary:
             color = _skill_color(node_id)
             size = 15 + 35 * skill.reliability_score  # 15–50 px
             tags_line = ", ".join(skill.tags) if skill.tags else "general"
-            # Label: tags on first line, reliability_score centered below
-            label = f"{tags_line}\n{skill.reliability_score:.2f}"
+            # Label: tags on first line, reliability_score + counts below
+            label = f"{tags_line}\n{skill.reliability_score:.2f}  ✓{skill.success_count} ✗{skill.fail_count}"
             title = (
                 f"<b>{skill.name}</b><br>"
                 f"Tags: {tags_line}<br>"
                 f"Reliability score: {skill.reliability_score:.2f}<br>"
                 f"Success rate: {skill.reliability:.0%}<br>"
+                f"Success count: {skill.success_count} / Fail count: {skill.fail_count}<br>"
                 f"<pre style='font-size:10px'>{skill.code[:300]}</pre>"
             )
             net.add_node(

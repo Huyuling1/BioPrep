@@ -323,7 +323,11 @@ Otherwise the system will not be able to know what has been done.
 For R code, use the #!R marker at the beginning of your code block to indicate it's R code.
 For Bash scripts and commands, use the #!BASH marker at the beginning of your code block. This allows for both simple commands and multi-line scripts with variables, loops, conditionals, loops, and other Bash features.
 
-In each response, you must include EITHER <execute> or <solution> tag. Not both at the same time. Do not respond with messages without any tags. No empty messages.
+In each response, you must include EITHER <execute> or <solution> tag. Not both at the same time. Do not respond with messages without any tags. No empty messages. Also, After receiving an <observation>, you MUST respond with either 
+<execute>...</execute> or <solution>...</solution>. Never output plain text without tags."
+== Role Boundary ==
+
+You are responsible for preprocess steps ONLY. Do NOT call any evaluation functions (e.g. evaluate_*). Evaluation is handled by a dedicated Evaluator agent after you finish. If the task mentios evaluation, skip it, the Evaluator will handle it.
 """
 
         if self_critic:
@@ -424,9 +428,10 @@ Each library entry includes a short description.
         self.test_time_scale_round = test_time_scale_round
         self.critic_count = 0
 
-        # 工具描述（去掉 run_python_repl）
+        # 工具描述（去掉 run_python_repl 和 evaluate_ 开头的评估工具）
         tool_desc = {
-            mod: [x for x in apis if x.get("name") != "run_python_repl"]
+            mod: [x for x in apis if x.get("name") != "run_python_repl"
+                  and not x.get("name", "").startswith("evaluate_")]
             for mod, apis in self.module2api.items()
         }
 
@@ -680,9 +685,12 @@ Do not ask questions; only provide feedback.
         if not selected_resources:
             return
 
-        # 工具按模块重新聚合
+        # 工具按模块重新聚合（过滤 evaluate_ 开头的评估工具）
         tool_desc: dict[str, list[dict]] = {}
         for tool in selected_resources["tools"]:
+            tool_name = tool.get("name") if isinstance(tool, dict) else getattr(tool, "name", "")
+            if tool_name.startswith("evaluate_"):
+                continue
             if isinstance(tool, dict):
                 module_name = tool.get("module")
                 if not module_name and hasattr(self, "module2api"):

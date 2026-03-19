@@ -860,13 +860,13 @@ Your task is to preprocess the raw spatial transcriptomics dataset located at {b
 Goal:
 - Phase 1: Preprocessing. Perform standard spatial transcriptomics preprocessing (e.g., QC, normalization, log-transformation, and highly variable gene selection) to optimize the data for spatial clustering. 
   Save the processed AnnData object as: {preprocess_path}/{current_datetime}.h5ad
-- Phase 2: Evaluation. Validate your preprocessing strategy via evalutation tool. The processed data must achieve an Adjusted Rand Index (ARI) of >= 0.3.
+- Phase 2: Evaluation. Validate your preprocessing strategy via evalutation tool. The processed data must achieve an Adjusted Rand Index (ARI) of >= 0.35.
 
 Using tool for evaluation (if tool is unavailable, report the error and stop):
 - SELECT and INVOKE the appropriate evaluation tool using the following JSON arguments:
 {{
   "data_path": "{preprocess_path}/{current_datetime}.h5ad",
-  "ari_threshold": 0.3,
+  "ari_threshold": 0.35,
   "ground_truth_col": "Ground_Truth",
   "n_clusters": 7,
   "n_epochs": 500,
