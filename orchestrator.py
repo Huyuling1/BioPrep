@@ -924,7 +924,7 @@ You are a scientific data integration agent for transcriptomics. Assemble the ra
 
 Goal:
 - Phase 1: Integrate the raw files into an AnnData (.h5ad) object. This MUST be a pure structural assembly step with MAXIMAL data retention. Do NOT perform any preprocessing, filtering, normalization, or value modification. Save the output to: {merged_path}/DLPFC_{folder_name}_{current_datetime}.h5ad
-- Phase 2: Run evaluation on the integrated data to verify its structural validity and consistency.
+- Phase 2: Run **evaluation** on the integrated data to verify its structural validity and consistency.
 
 Using tool for evaluation (if tool is unavailable, report the error and stop):
 - SELECT and INVOKE the appropriate evaluation tool based on the identified data type, such as single-cell data (e.g., scRNA-seq matrix + barcodes), image-based spatial transcriptomics data (e.g., 10x Visium with spatial/ image directory), or sequence-based spatial transcriptomics data (e.g., Stereo-seq/Slide-seq with coordinates but no tissue images)
