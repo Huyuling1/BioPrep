@@ -210,15 +210,6 @@ def _run_reflection(state: ReflectorState) -> Dict[str, Any]:
     
     resp = _llm().invoke(messages)
     parsed = safe_json_loads(str(resp.content))
-    if parsed is None:
-        # Retry once with an explicit reminder to return valid JSON
-        messages.append(AIMessage(content=str(resp.content)))
-        messages.append(HumanMessage(content="Your response must be a valid JSON object. Please reformat your previous response as JSON."))
-        resp = _llm().invoke(messages)
-        parsed = safe_json_loads(str(resp.content))
-    if parsed is None:
-        print("[Reflector] Warning: Failed to parse LLM response as JSON after retry. Defaulting to no-replan.")
-        parsed = {}
 
     rd = parsed.get("replan_decision", {})
     replan_decision: ReflectionDecision = {
