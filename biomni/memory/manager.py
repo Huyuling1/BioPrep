@@ -1,22 +1,17 @@
 # biomni/memory/manager.py
 """
-Memory Manager: Unified interface for the three-tier memory system.
+Memory Manager: Unified interface for the two-tier memory system.
 
 This module integrates:
 1. Short-term/Working Memory: Blackboard (Jupyter Kernel based)
 2. Long-term/Experiential Memory: Skill Library
-3. Long-term/Factual Memory: Knowledge Graph
 
 The MemoryManager provides:
 - Unified initialization for orchestrator
 - Cross-memory coordination (e.g., extracting skills from traces)
 - Memory-as-Action: Explicit tool calls for memory operations
-- Memory Evolution: Consolidation, forgetting, and Hebbian updates
+- Memory Evolution: Consolidation and skill pruning
 - **Persistence**: Cross-session and cross-task memory persistence
-
-References:
-- memory_categories.md: Three-tier memory architecture
-- idea.md: Graph Plasticity and Dual-Policy Architecture
 """
 
 from __future__ import annotations
@@ -26,7 +21,6 @@ from datetime import datetime
 
 from biomni.memory.blackboard import Blackboard, TraceEntry, VarSlot, get_blackboard
 from biomni.memory.skill_library import SkillLibrary, Skill
-from biomni.memory.knowledge_graph import KnowledgeGraph, DataSchema, DomainRule
 from biomni.memory.persistence import (
     PersistenceManager, 
     SessionInfo,
@@ -122,27 +116,38 @@ class MemoryManager:
         if restore_previous:
             self._restore_skills_from_persistence()
         
-        # Initialize knowledge graph (with optional restore)
-        self._knowledge_graph = KnowledgeGraph(
-            storage_path=os.path.join(storage_dir, "knowledge_graph.json")
-        )
-        if restore_previous:
-            self._restore_knowledge_from_persistence()
-        
-        # Track accessed nodes for Hebbian updates
-        self._session_accessed_nodes: List[str] = []
-
         # Ordered list of skill_ids extracted in this run (for PPR co-occurrence)
         self._current_run_skill_ids: List[str] = []
         # Snapshot index: skills before this index have already been updated with performance delta
         self._eval_snapshot_idx: int = 0
-        # Best metric value seen so far within this run (for per-evaluate delta)
-        self._run_best_metric: float = 0.0
+        # Historical best metric values persisted across sessions, keyed by metric name
+        self._historical_best_metrics: Dict[str, float] = self._load_historical_best_metrics()
+        # Best metric value seen so far within this run (for per-evaluate delta).
+        # Initialized from historical best so delta measures improvement over all-time best.
+        # None on first-ever run (no history) → skills receive neutral delta=0.
+        self._run_best_metric: Optional[float] = None
 
         # Track per-round metrics for performance comparison
         self._round_metrics: List[Dict[str, Any]] = []
         self._current_reflection_hint: Optional[str] = None
     
+    def _load_historical_best_metrics(self) -> Dict[str, float]:
+        """Load persisted historical best metric values (cross-session)."""
+        try:
+            data = self._persistence.load("performance_metrics")
+            if data and isinstance(data.get("best_metrics"), dict):
+                return {k: float(v) for k, v in data["best_metrics"].items()}
+        except Exception:
+            pass
+        return {}
+
+    def _save_historical_best_metrics(self):
+        """Persist historical best metric values."""
+        try:
+            self._persistence.save("performance_metrics", {"best_metrics": self._historical_best_metrics})
+        except Exception as e:
+            print(f"[MemoryManager] Warning: failed to save performance metrics: {e}")
+
     def _restore_skills_from_persistence(self):
         """Restore skills from persistence layer if available."""
         try:
@@ -161,24 +166,6 @@ class MemoryManager:
                 print(f"[MemoryManager] Restored {len(saved_skills['skills'])} skills from persistence")
         except Exception as e:
             print(f"[MemoryManager] Warning: Failed to restore skills: {e}")
-    
-    def _restore_knowledge_from_persistence(self):
-        """Restore knowledge graph from persistence layer if available."""
-        try:
-            saved_kg = self._persistence.load_knowledge_graph()
-            if saved_kg:
-                # Merge schemas
-                for sid, sdata in saved_kg.get("schemas", {}).items():
-                    if sid not in self._knowledge_graph._schemas:
-                        self._knowledge_graph._schemas[sid] = DataSchema.from_dict(sdata)
-                # Merge rules
-                for rid, rdata in saved_kg.get("rules", {}).items():
-                    if rid not in self._knowledge_graph._rules:
-                        self._knowledge_graph._rules[rid] = DomainRule.from_dict(rdata)
-                self._knowledge_graph._rebuild_adjacency()
-                print(f"[MemoryManager] Restored knowledge graph from persistence")
-        except Exception as e:
-            print(f"[MemoryManager] Warning: Failed to restore knowledge: {e}")
     
     @classmethod
     def initialize(
@@ -231,11 +218,6 @@ class MemoryManager:
         return self._skill_library
     
     @property
-    def knowledge(self) -> KnowledgeGraph:
-        """Access the long-term knowledge graph."""
-        return self._knowledge_graph
-    
-    @property
     def persistence(self) -> PersistenceManager:
         """Access the persistence layer."""
         return self._persistence
@@ -253,7 +235,7 @@ class MemoryManager:
         self,
         agent: Literal["Planner", "Executor", "Evaluator", "Reflector"],
         include_skills: bool = True,
-        include_knowledge: bool = True,
+        include_knowledge: bool = False,
         skill_tags: List[str] = None,
         max_skills: int = 5,
     ) -> str:
@@ -294,15 +276,6 @@ class MemoryManager:
                 max_skills=max_skills,
                 query=self._user_task,  # enables embedding + PPR retrieval
             ))
-            parts.append("")
-        
-        # 3. Knowledge graph context (long-term factual)
-        if include_knowledge:
-            parts.append("## Long-term Knowledge Graph")
-            if agent in ("Executor", "Evaluator"):
-                parts.append(self._knowledge_graph.get_preprocessing_context())
-            else:
-                parts.append(self._knowledge_graph.to_prompt_context())
             parts.append("")
         
         return "\n".join(parts)
@@ -387,32 +360,6 @@ class MemoryManager:
                 existing.reinforce(success=False)
                 print(f"[MemoryManager] Penalized skill: {existing.name} (execution failed)")
         
-        # 3. Track accessed knowledge nodes for Hebbian update
-        if step_description:
-            # Infer related concepts from description
-            concepts = self._infer_concepts(step_description)
-            self._session_accessed_nodes.extend(concepts)
-    
-    def _infer_concepts(self, description: str) -> List[str]:
-        """Infer knowledge graph concepts from a description."""
-        concepts = []
-        desc_lower = description.lower()
-        
-        concept_keywords = {
-            "concept:qc": ["qc", "quality control", "filter"],
-            "concept:normalization": ["normalize", "scale", "log"],
-            "concept:hvg": ["hvg", "highly variable", "variable genes"],
-            "concept:clustering": ["cluster", "leiden", "louvain"],
-            "concept:spatial": ["spatial", "coordinates", "position"],
-            "concept:evaluation": ["evaluat", "metric", "ari", "nmi"],
-        }
-        
-        for concept, keywords in concept_keywords.items():
-            if any(kw in desc_lower for kw in keywords):
-                concepts.append(concept)
-        
-        return concepts
-    
     # ========================================================================
     # Variable Registration
     # ========================================================================
@@ -442,75 +389,6 @@ class MemoryManager:
             description=description,
             is_artifact=is_artifact,
         )
-    
-    # ========================================================================
-    # Knowledge Graph Operations
-    # ========================================================================
-    
-    def learn_schema_from_reference(
-        self,
-        adata_path: str,
-        schema_name: str,
-        description: str = "",
-    ) -> DataSchema:
-        """
-        Learn data schema from a reference AnnData file.
-        
-        This is called when the agent needs to understand the expected
-        data structure from a reference dataset.
-        
-        Args:
-            adata_path: Path to reference h5ad file
-            schema_name: Name for the schema
-            description: Description of the data
-        
-        Returns:
-            The inferred DataSchema
-        """
-        schema = self._knowledge_graph.infer_schema_from_adata(
-            adata_path=adata_path,
-            schema_name=schema_name,
-            description=description,
-        )
-        
-        # Track access for Hebbian learning
-        self._session_accessed_nodes.append(schema.schema_id)
-        
-        return schema
-    
-    def add_domain_rule(
-        self,
-        name: str,
-        description: str,
-        condition: str,
-        rule_type: Literal["constraint", "semantic", "processing", "evaluation"],
-        action: str = "",
-    ) -> DomainRule:
-        """
-        Add a domain rule to the knowledge graph.
-        
-        Args:
-            name: Rule name
-            description: What the rule means
-            condition: The rule condition (code or natural language)
-            rule_type: Type of rule
-            action: What to do when rule applies
-        
-        Returns:
-            The created DomainRule
-        """
-        rule = self._knowledge_graph.add_rule(
-            name=name,
-            description=description,
-            condition=condition,
-            rule_type=rule_type,
-            action=action,
-        )
-        
-        # Track access
-        self._session_accessed_nodes.append(rule.rule_id)
-        
-        return rule
     
     # ========================================================================
     # Skill Operations
@@ -665,13 +543,23 @@ class MemoryManager:
         """
         new_skill_ids = self._current_run_skill_ids[self._eval_snapshot_idx:]
         if new_skill_ids:
-            delta = current_metric_value - self._run_best_metric
+            if self._run_best_metric is None:
+                # No history at all — first ever run; assign neutral delta so skills are
+                # stored without artificial inflation.
+                delta = 0.0
+                print(f"[MemoryManager] First run (no history): assigning neutral performance_delta=0.0 to {len(new_skill_ids)} skills (current={current_metric_value:.4f})")
+            else:
+                delta = current_metric_value - self._run_best_metric
+                print(f"[MemoryManager] Updated {len(new_skill_ids)} skills with performance_delta={delta:+.4f} (current={current_metric_value:.4f}, best={self._run_best_metric:.4f})")
             self._skill_library.update_run_performance(new_skill_ids, delta, metric)
-            print(f"[MemoryManager] Updated {len(new_skill_ids)} skills with performance_delta={delta:+.4f} (current={current_metric_value:.4f}, best={self._run_best_metric:.4f})")
-        # Update snapshot and best metric
+        # Update snapshot and run-level best
         self._eval_snapshot_idx = len(self._current_run_skill_ids)
-        if current_metric_value > self._run_best_metric:
+        if self._run_best_metric is None or current_metric_value > self._run_best_metric:
             self._run_best_metric = current_metric_value
+        # Persist cross-session historical best
+        if current_metric_value > self._historical_best_metrics.get(metric, float("-inf")):
+            self._historical_best_metrics[metric] = current_metric_value
+            self._save_historical_best_metrics()
 
     # ========================================================================
     # Memory Evolution (Consolidation, Forgetting, Plasticity)
@@ -702,15 +590,10 @@ class MemoryManager:
             self._current_run_skill_ids.clear()
         self._skill_library._run_new_skill_ids.clear()  # Reset run tracking
         self._eval_snapshot_idx = 0
-        self._run_best_metric = 0.0
+        # Reset run-level best to historical best (None if no history yet)
+        self._run_best_metric = self._historical_best_metrics.get("ari") or None
 
-        # 3. Apply Hebbian updates to knowledge graph
-        if self._session_accessed_nodes:
-            self._knowledge_graph.hebbian_update(self._session_accessed_nodes)
-            self._session_accessed_nodes.clear()
-        
-        # 4. Prune weak edges and unreliable skills
-        self._knowledge_graph.prune_weak_edges()
+        # 3. Prune unreliable skills
         self._skill_library.prune_unreliable()
 
         # 5. Persist to storage
@@ -720,29 +603,20 @@ class MemoryManager:
         print("[MemoryManager] Consolidation complete")
     
     def _persist_long_term_memory(self):
-        """Persist skill library and knowledge graph to storage."""
+        """Persist skill library to storage."""
         try:
-            # Save skills
             skills_data = {
                 "skills": {sid: s.to_dict() for sid, s in self._skill_library._skills.items()},
                 "ppr_graph": self._skill_library._ppr_graph.to_dict(),
             }
             self._persistence.save_skills(skills_data)
-            
-            # Save knowledge graph
-            kg_data = {
-                "schemas": {sid: s.to_dict() for sid, s in self._knowledge_graph._schemas.items()},
-                "rules": {rid: r.to_dict() for rid, r in self._knowledge_graph._rules.items()},
-                "edges": [e.to_dict() for e in self._knowledge_graph._edges],
-            }
-            self._persistence.save_knowledge_graph(kg_data)
-            
+
             # Save blackboard state for this session
             self._persistence.save_blackboard(
                 self._session.session_id,
                 self._blackboard._state_dict
             )
-            
+
             print(f"[MemoryManager] Persisted memory to storage")
         except Exception as e:
             print(f"[MemoryManager] Warning: Failed to persist memory: {e}")
@@ -779,17 +653,15 @@ class MemoryManager:
             "skill_library": {
                 "total_skills": len(self._skill_library),
             },
-            "knowledge_graph": self._knowledge_graph.stats(),
         }
-    
+
     def __repr__(self) -> str:
         stats = self.stats()
         return (
             f"MemoryManager("
             f"vars={stats['blackboard']['var_slots']}, "
             f"traces={stats['blackboard']['trace_entries']}, "
-            f"skills={stats['skill_library']['total_skills']}, "
-            f"schemas={stats['knowledge_graph']['num_schemas']})"
+            f"skills={stats['skill_library']['total_skills']})"
         )
 
 

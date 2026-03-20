@@ -334,7 +334,6 @@ class SkillLibrary:
 
         self._skills[skill_id] = skill
         self._run_new_skill_ids.append(skill_id)
-        skill.reinforce(success=True)  # Count the first successful extraction
         self._build_sim_edges_for_new_skill(skill, threshold=sim_edge_threshold)
         self._save_to_file()
         return skill
@@ -579,8 +578,8 @@ class SkillLibrary:
         skill_vecs = np.array([s.embedding for s in valid])    # (N, D)
         sims = skill_vecs @ query_vec                          # cosine sim (normalised)
 
-        hebbian = np.array([s.reliability_score for s in valid])
-        scores = 0.7 * sims + 0.3 * hebbian
+        reliability = np.array([s.reliability_score for s in valid])
+        scores = 0.7 * sims + 0.3 * reliability
 
         top_idx = np.argsort(scores)[::-1][:top_k]
         return [valid[i] for i in top_idx]

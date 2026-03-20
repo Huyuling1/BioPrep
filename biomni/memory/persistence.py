@@ -14,7 +14,6 @@ Storage Hierarchy:
 .biomni/
 ├── memory.db              # SQLite database (optional, for performance)
 ├── skill_library.json     # Skill library (JSON backup)
-├── knowledge_graph.json   # Knowledge graph (JSON backup)
 ├── sessions/              # Session-specific data
 │   ├── session_20260104_1234/
 │   │   ├── blackboard.json
@@ -22,8 +21,7 @@ Storage Hierarchy:
 │   │   └── artifacts/        # Generated files
 │   └── ...
 └── versions/              # Version history
-    ├── skill_library_v001.json
-    └── knowledge_graph_v001.json
+    └── skill_library_v001.json
 ```
 """
 
@@ -572,7 +570,6 @@ class PersistenceManager:
         
         # Save data
         pm.save_skills(skills_dict)
-        pm.save_knowledge_graph(kg_dict)
         pm.append_trace(trace_entry)
         
         # End session
@@ -647,17 +644,6 @@ class PersistenceManager:
         """Load skill library."""
         return self._backend.load("skill_library")
     
-    def save_knowledge_graph(self, kg: Dict[str, Any]) -> bool:
-        """Save knowledge graph."""
-        success = self._backend.save("knowledge_graph", kg)
-        # Also save to JSON for portability
-        self._json_backend.save("knowledge_graph", kg)
-        return success
-    
-    def load_knowledge_graph(self) -> Optional[Dict[str, Any]]:
-        """Load knowledge graph."""
-        return self._backend.load("knowledge_graph")
-    
     def save_blackboard(self, session_id: str, state: Dict[str, Any]) -> bool:
         """Save blackboard state for a session."""
         return self._backend.save(f"blackboard/{session_id}", state)
@@ -719,12 +705,6 @@ class PersistenceManager:
             with open(export_path / "skill_library.json", "w") as f:
                 json.dump(skills, f, indent=2, ensure_ascii=False)
         
-        # Export knowledge graph
-        kg = self.load_knowledge_graph()
-        if kg:
-            with open(export_path / "knowledge_graph.json", "w") as f:
-                json.dump(kg, f, indent=2, ensure_ascii=False)
-        
         print(f"[PersistenceManager] Exported to {export_dir}")
     
     def import_from_json(self, import_dir: str):
@@ -736,12 +716,6 @@ class PersistenceManager:
         if skill_file.exists():
             with open(skill_file, "r") as f:
                 self.save_skills(json.load(f))
-        
-        # Import knowledge graph
-        kg_file = import_path / "knowledge_graph.json"
-        if kg_file.exists():
-            with open(kg_file, "r") as f:
-                self.save_knowledge_graph(json.load(f))
         
         print(f"[PersistenceManager] Imported from {import_dir}")
     
