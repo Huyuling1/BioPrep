@@ -351,6 +351,13 @@ class MemoryManager:
 
         # Extract or penalize based on success
         if extract_skill and success:
+            # Positively reinforce retrieved skills that were shown during a successful step.
+            if retrieved_ids:
+                for skill_id in retrieved_ids:
+                    existing = self._skill_library.get_skill(skill_id)
+                    if existing:
+                        self._skill_library.reinforce(skill_id, success=True)
+                        print(f"[MemoryManager] Reinforced skill: {existing.name} (score: {existing.reliability_score:.2f})")
             skill = self._skill_library.extract_from_trace(
                 code=code,
                 success=success,
@@ -369,7 +376,7 @@ class MemoryManager:
                     existing = self._skill_library.get_skill(skill_id)
                     if existing:
                         self._skill_library.reinforce(skill_id, success=False)
-                        print(f"[MemoryManager] Penalized skill: {existing.name} (step execution failed)")
+                        print(f"[MemoryManager] Penalized skill: {existing.name} (score: {existing.reliability_score:.2f})")
 
         # Record (retrieved, extracted) pair for this dispatch — used in consolidate()
         # to build retrieved→extracted edges (not retrieved→retrieved, which is spurious)
