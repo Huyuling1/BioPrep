@@ -75,7 +75,7 @@ Guidelines:
 Remember: Your goal is to help strengthen the hypothesis, not just criticize it.
 Scientific progress comes through iterative refinement and addressing weaknesses.
 
-Respond with JSON that matches this schema: {json.dumps(output_schema)}
+**Respond with JSON that matches this schema: {json.dumps(output_schema)}**
 """
 
 def _llm():

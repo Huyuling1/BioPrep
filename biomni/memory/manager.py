@@ -632,6 +632,7 @@ class MemoryManager:
         """
         if status == "failed":
             self._skill_library.rollback_new_skills()
+            self._current_run_skill_ids.clear()  # Don't record co-occurrence for rolled-back skills
         self.consolidate(persist=True)
         
         # End the session
