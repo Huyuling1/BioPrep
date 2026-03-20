@@ -272,6 +272,7 @@ class SkillLibrary:
         self._embedder = EmbeddingRetriever()
         self._ppr_graph = PPRSkillGraph()
         self._run_new_skill_ids: List[str] = []  # Track new skills added this run
+        self._last_retrieved_ids: List[str] = []  # Track skills retrieved in last context call
 
         if storage_path and os.path.exists(storage_path):
             self._load_from_file()
@@ -695,6 +696,8 @@ class SkillLibrary:
             skills = self.retrieve_by_tags(tags, top_k=max_skills)
         else:
             skills = self.retrieve_top_k(k=max_skills)
+
+        self._last_retrieved_ids = [s.skill_id for s in skills]
 
         if not skills:
             return "No relevant skills found."

@@ -352,13 +352,19 @@ class MemoryManager:
                 print(f"[MemoryManager] Extracted skill: {skill.name}")
                 # Track for PPR co-occurrence recording at end of run
                 self._current_run_skill_ids.append(skill.skill_id)
-        elif extract_skill and not success and code:
-            # Penalize existing skill if the same code was reused but failed
-            skill_id = self._skill_library._generate_id(code)
-            existing = self._skill_library.get_skill(skill_id)
-            if existing:
-                existing.reinforce(success=False)
-                print(f"[MemoryManager] Penalized skill: {existing.name} (execution failed)")
+        elif extract_skill and not success:
+            # Penalize skills that were retrieved and injected into this step's context.
+            # Use SkillLibrary.reinforce() (not Skill.reinforce()) so the update is
+            # saved to disk immediately, independent of whether the overall task fails.
+            retrieved_ids = self._skill_library._last_retrieved_ids
+            if retrieved_ids:
+                for skill_id in retrieved_ids:
+                    existing = self._skill_library.get_skill(skill_id)
+                    if existing:
+                        self._skill_library.reinforce(skill_id, success=False)
+                        print(f"[MemoryManager] Penalized skill: {existing.name} (step execution failed)")
+        # Always clear after each step to avoid stale IDs leaking into the next step
+        self._skill_library._last_retrieved_ids = []
         
     # ========================================================================
     # Variable Registration
@@ -633,9 +639,11 @@ class MemoryManager:
         if status == "failed":
             self._skill_library.rollback_new_skills()
             self._current_run_skill_ids.clear()  # Don't record co-occurrence for rolled-back skills
-        self.consolidate(persist=True)
-        
-        # End the session
+            self.consolidate(persist=False)  # Skip memory.db/versions write on failure
+        else:
+            self.consolidate(persist=True)
+
+        # Always record the session outcome (audit log)
         self._persistence.end_session(status)
         
         print(f"[MemoryManager] Session finalized with status: {status}")
