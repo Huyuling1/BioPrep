@@ -700,7 +700,12 @@ class SkillLibrary:
         self._last_retrieved_ids = [s.skill_id for s in skills]
 
         if not skills:
+            print("[SkillLibrary] No relevant skills found for query.")
             return "No relevant skills found."
+
+        print(f"[SkillLibrary] Retrieved {len(skills)} skill(s):")
+        for s in skills:
+            print(f"  - {s.name} (reliability: {s.reliability:.0%}, id: {s.skill_id[:8]})")
 
         lines = ["### Available Skills:"]
         for skill in skills:
