@@ -595,6 +595,7 @@ class MemoryManager:
             self._skill_library.record_cooccurrence(self._current_run_skill_ids)
             self._current_run_skill_ids.clear()
         self._skill_library._run_new_skill_ids.clear()  # Reset run tracking
+        self._skill_library._last_retrieved_ids = []    # Clear stale retrieval context (e.g. from Reflector)
         self._eval_snapshot_idx = 0
         # Reset run-level best to historical best (None if no history yet)
         self._run_best_metric = self._historical_best_metrics.get("ari") or None

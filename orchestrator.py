@@ -536,7 +536,7 @@ def run_once(user_query: str, workspace_path: str = ".", run_logger: Optional[Ru
         
         # Inject memory context into reflector if available
         if _memory_manager:
-            reflector_input["memory_context"] = _memory_manager.get_agent_context("Reflector")
+            reflector_input["memory_context"] = _memory_manager.get_agent_context("Reflector", include_skills=False)
         
         reflector_state: ReflectorState = reflector_app.invoke(reflector_input)
         
