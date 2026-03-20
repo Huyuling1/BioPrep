@@ -13,10 +13,11 @@ EXECUTOR_TAG = "[Executor]"
 def _prepare_instruction(
         user_task: str,
         all_steps: List[Dict[str, Any]],
+        memory_context: str = "",
     ) -> str:
     step_lines = "\n".join([f"{s['step_number']}. {s['description']}" for s in all_steps])
-    return f"""
-# High-level task (context only):
+    memory_section = f"{memory_context.strip()}\n\n" if memory_context and memory_context.strip() else ""
+    return f"""{memory_section}# High-level task (context only):
 {user_task}
 
 # Execution steps to complete:
@@ -156,15 +157,16 @@ def _run_all_steps(core_agent: A1Executor, state: ExecutorState) -> Dict[str, An
     last_idx = len(structured_steps) - 1
     completed_idxs: List[int] = []
 
+    # 获取 memory context（skill library context，由 orchestrator 注入）
+    memory_context = state.get("memory_context", "") or ""
+
     instruction = _prepare_instruction(
         user_task=user_task,
         all_steps=structured_steps,
+        memory_context=memory_context,
     )
-    
+
     scratchpad.append(AIMessage(content=f"{EXECUTOR_TAG} Running preprocess pipeline with {len(steps)} steps"))
-    
-    # 获取 memory context（如果在 state 中提供）
-    memory_context = state.get("memory_context", {})
     
     success, message, new_artifacts, new_metrics, raw, last_code, last_output = _call_a1(
         core_agent,

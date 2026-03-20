@@ -61,8 +61,8 @@ from langchain_core.messages import AnyMessage
 from biomni.agent.planner.state import PlanStep
 from biomni.agent.common.entities import Artifact  # 你前面已经定义过
 
-# Forward reference to avoid circular import
-MemoryContext = Dict[str, Any]
+# Formatted context string injected by orchestrator (skill library context)
+MemoryContext = str
 
 class StepFeedback(TypedDict, total=False):
     step_idx: int                      # 对应 PlannerState.steps 的索引（0-based）

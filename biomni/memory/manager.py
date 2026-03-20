@@ -116,8 +116,11 @@ class MemoryManager:
         if restore_previous:
             self._restore_skills_from_persistence()
         
-        # Ordered list of skill_ids extracted in this run (for PPR co-occurrence)
+        # Ordered list of skill_ids extracted in this run (for extracted→extracted cooc)
         self._current_run_skill_ids: List[str] = []
+        # Per-dispatch pairs: (retrieved_ids, extracted_skill_id_or_None)
+        # Used to build retrieved→extracted cooc edges WITHOUT spurious retrieved→retrieved edges
+        self._current_run_cooc_pairs: List[tuple] = []
         # Snapshot index: skills before this index have already been updated with performance delta
         self._eval_snapshot_idx: int = 0
         # Historical best metric values persisted across sessions, keyed by metric name
@@ -238,6 +241,7 @@ class MemoryManager:
         include_knowledge: bool = False,
         skill_tags: List[str] = None,
         max_skills: int = 5,
+        query: Optional[str] = None,
     ) -> str:
         """
         Generate context string for an agent's prompt.
@@ -274,7 +278,7 @@ class MemoryManager:
             parts.append(self._skill_library.to_prompt_context(
                 tags=skill_tags,
                 max_skills=max_skills,
-                query=self._user_task,  # enables embedding + PPR retrieval
+                query=query or self._user_task,  # caller can override with step-level query
             ))
             parts.append("")
         
@@ -341,7 +345,11 @@ class MemoryManager:
         # 1.5 Also persist trace to storage
         self._persistence.append_trace(trace.to_dict())
         
-        # 2. Extract skill if successful (Knowledge Distillation)
+        # Snapshot retrieved IDs for this dispatch
+        retrieved_ids = list(self._skill_library._last_retrieved_ids)
+        extracted_id = None
+
+        # Extract or penalize based on success
         if extract_skill and success:
             skill = self._skill_library.extract_from_trace(
                 code=code,
@@ -350,19 +358,24 @@ class MemoryManager:
             )
             if skill:
                 print(f"[MemoryManager] Extracted skill: {skill.name}")
-                # Track for PPR co-occurrence recording at end of run
                 self._current_run_skill_ids.append(skill.skill_id)
+                extracted_id = skill.skill_id
         elif extract_skill and not success:
             # Penalize skills that were retrieved and injected into this step's context.
             # Use SkillLibrary.reinforce() (not Skill.reinforce()) so the update is
             # saved to disk immediately, independent of whether the overall task fails.
-            retrieved_ids = self._skill_library._last_retrieved_ids
             if retrieved_ids:
                 for skill_id in retrieved_ids:
                     existing = self._skill_library.get_skill(skill_id)
                     if existing:
                         self._skill_library.reinforce(skill_id, success=False)
                         print(f"[MemoryManager] Penalized skill: {existing.name} (step execution failed)")
+
+        # Record (retrieved, extracted) pair for this dispatch — used in consolidate()
+        # to build retrieved→extracted edges (not retrieved→retrieved, which is spurious)
+        if retrieved_ids or extracted_id:
+            self._current_run_cooc_pairs.append((retrieved_ids, extracted_id))
+
         # Always clear after each step to avoid stale IDs leaking into the next step
         self._skill_library._last_retrieved_ids = []
         
@@ -590,10 +603,22 @@ class MemoryManager:
         # Force consolidation if needed
         self._blackboard._consolidate_traces()
         
-        # 2. Record PPR co-occurrence from this run, then reset
-        if self._current_run_skill_ids:
+        # 2a. retrieved→extracted edges: for each dispatch, connect each retrieved skill
+        #     to the skill extracted in that same dispatch. Avoids spurious retrieved→retrieved edges.
+        for retrieved_ids, extracted_id in self._current_run_cooc_pairs:
+            if extracted_id and retrieved_ids:
+                for rid in retrieved_ids:
+                    self._skill_library._ppr_graph.add_cooccurrence(rid, extracted_id)
+        if self._current_run_cooc_pairs:
+            self._skill_library._ppr_graph._graph_cache.clear()
+            self._skill_library._save_to_file()
+
+        # 2b. extracted→extracted edges: between new skills produced in this run (original behavior)
+        if len(self._current_run_skill_ids) >= 2:
             self._skill_library.record_cooccurrence(self._current_run_skill_ids)
-            self._current_run_skill_ids.clear()
+            print(f"[MemoryManager] Cooc recorded: {len(self._current_run_cooc_pairs)} dispatches, {len(self._current_run_skill_ids)} new skills")
+        self._current_run_skill_ids.clear()
+        self._current_run_cooc_pairs.clear()
         self._skill_library._run_new_skill_ids.clear()  # Reset run tracking
         self._skill_library._last_retrieved_ids = []    # Clear stale retrieval context (e.g. from Reflector)
         self._eval_snapshot_idx = 0
@@ -639,7 +664,8 @@ class MemoryManager:
         """
         if status == "failed":
             self._skill_library.rollback_new_skills()
-            self._current_run_skill_ids.clear()  # Don't record co-occurrence for rolled-back skills
+            self._current_run_skill_ids.clear()    # Don't record co-occurrence for rolled-back skills
+            self._current_run_cooc_pairs.clear()   # Don't record cooc on failure either
             self.consolidate(persist=False)  # Skip memory.db/versions write on failure
         else:
             self.consolidate(persist=True)

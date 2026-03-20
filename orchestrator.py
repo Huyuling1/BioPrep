@@ -213,20 +213,21 @@ def _summarize_steps_for_prompt(steps: List[PlanStep]) -> str:
     return "\n".join(lines)
 
 
-def _get_memory_context_for_agent(agent: str) -> str:
+def _get_memory_context_for_agent(agent: str, query: str = None) -> str:
     """Get memory context for injection into agent prompts.
-    
+
     Args:
         agent: One of "Planner", "Executor", "Evaluator", "Reflector"
-    
+        query: Optional retrieval query override (e.g. step descriptions for Executor)
+
     Returns:
         Formatted memory context string, or empty string if memory not initialized
     """
     if _memory_manager is None:
         return ""
-    
+
     try:
-        return _memory_manager.get_agent_context(agent)
+        return _memory_manager.get_agent_context(agent, query=query)
     except Exception as e:
         print(f"[Orchestrator] Warning: Failed to get memory context: {e}")
         return ""
@@ -330,6 +331,7 @@ def run_once(user_query: str, workspace_path: str = ".", run_logger: Optional[Ru
                     steps, next_step_idx, kind
                 )
 
+                exe_step_query = " ".join(s["t"] for s in exe_steps if s.get("t"))
                 executor_input: ExecutorState = {
                     "user_task": user_query,
                     "plan_text": plan_text,
@@ -339,6 +341,7 @@ def run_once(user_query: str, workspace_path: str = ".", run_logger: Optional[Ru
                     "scratchpad": executor_scratchpad,
                     "artifacts": artifacts,
                     "metrics": metrics,
+                    "memory_context": _get_memory_context_for_agent("Executor", query=exe_step_query),
                 }
 
                 executor_state: ExecutorState = executor_app.invoke(executor_input)
@@ -443,6 +446,7 @@ def run_once(user_query: str, workspace_path: str = ".", run_logger: Optional[Ru
                     steps, next_step_idx, kind
                 )
 
+                exe_step_query = " ".join(s["t"] for s in exe_steps if s.get("t"))
                 executor_input: ExecutorState = {
                     "user_task": user_query,
                     "plan_text": plan_text,
@@ -452,6 +456,7 @@ def run_once(user_query: str, workspace_path: str = ".", run_logger: Optional[Ru
                     "scratchpad": executor_scratchpad,
                     "artifacts": artifacts,
                     "metrics": metrics,
+                    "memory_context": _get_memory_context_for_agent("Executor", query=exe_step_query),
                 }
 
                 executor_state: ExecutorState = executor_app.invoke(executor_input)
