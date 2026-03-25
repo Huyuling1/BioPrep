@@ -66,8 +66,11 @@ class react:
         self.llm = get_llm(llm, config=default_config)
         tools = []
         for module, api_list in module2api.items():
-            print("Registering tools from module:", module)
-            tools += [api_schema_to_langchain_tool(api, mode="custom_tool", module_name=module) for api in api_list]
+            try:
+                tools += [api_schema_to_langchain_tool(api, mode="custom_tool", module_name=module) for api in api_list]
+                print("Registering tools from module:", module)
+            except Exception as e:
+                print(f"Skipping module {module} (import error: {e})")
         self.tools = tools
         self.module2api = module2api
         self.use_tool_retriever = use_tool_retriever
