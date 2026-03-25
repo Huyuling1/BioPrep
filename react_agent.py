@@ -31,6 +31,14 @@ def build_agent():
     return agent
 
 
+def save_graph_image(output_path="/home/huyuling/eva_Biomni/Biomni/react_graph.png"):
+    agent = build_agent()
+    png_data = agent.app.get_graph().draw_mermaid_png()
+    with open(output_path, "wb") as f:
+        f.write(png_data)
+    print(f"Graph saved to: {output_path}")
+
+
 def launch_clustering_preprocessing():
     current_datetime = datetime.datetime.now().strftime("%Y%m%d_%H%M")
     base_path = "/home/huyuling/eva_Biomni/Biomni/integrated_data"
@@ -243,9 +251,13 @@ if __name__ == "__main__":
     parser.add_argument("--folder", default="151507", help="Folder name for integrate task")
     parser.add_argument("--spatial", help="Path to spatial h5ad for deconvolve task")
     parser.add_argument("--reference", help="Path to scRNA-seq reference h5ad for deconvolve task")
+    parser.add_argument("--graph", action="store_true", help="Save LangGraph structure image and exit")
+    parser.add_argument("--graph-output", default="react_graph.png", help="Output path for graph image")
     args = parser.parse_args()
 
-    if args.task == "cluster":
+    if args.graph:
+        save_graph_image(args.graph_output)
+    elif args.task == "cluster":
         launch_clustering_preprocessing()
     elif args.task == "integrate":
         launch_data_integration(args.folder)

@@ -281,7 +281,7 @@ class A1Executor:
 
         # ---- 主体指令（Checklist + LangGraph execute/solution 约束）----
         prompt_modifier = """
-You are a helpful biomedical assistant assigned with the plan of problem-solving.
+You are a helpful bioinformatics assistant assigned with the plan of problem-solving.
 To achieve this, you will be using an interactive coding environment equipped with a variety of tool functions, data, and softwares to assist you throughout the process.
 
 Given a plan as a checklist with empty checkboxes like this:

@@ -208,7 +208,7 @@ You can use them to solve the problem.
                 In each round after the tool is used, conduct "reflection" step: reflect on the current state of the problem and the results of the last round. What does the observation mean? If there is an error, what caused the error and how to debug?
                 """
             else:
-                prompt_modifier = """You are a helpful biologist and expert geneticist.
+                prompt_modifier = """You are a helpful bioinformatics assistant.
                 Given the question from the user,
                 - First, come up with a high level plan based on your understanding of the problem and available tools and record it in the Research Plan and Status. You can revise the plan later.
                 - Research Plan and Status should well organized and succinctly keep track of 1) high level plan (can be revised), 2) what steps have been done and what steps are in progress, 3) short results and conclusions of each step after it has been performed. Do not perform action in research plan.
@@ -216,6 +216,7 @@ You can use them to solve the problem.
                 - Follow the plan and try to achieve the goal as straightforwardly as possible. Use tools as necessary.
                 In each round after the tool is used, conduct "reflection" step: reflect on the current state of the problem and the results of the last round. What does the observation mean? If there is an error, what caused the error and how to debug?
                 You have access to write_python_code and run_python_repl tool to write and run your own code if tools fail, or if the given tools are not enough. Please always make sure to write code when dealing with substantial data, including finding the length of long sequences or elements at different positions.
+                IMPORTANT: When using run_python_repl, ALWAYS use print() statements to display any results, variables, or intermediate outputs. Code that does not call print() will produce no output and you will receive an empty response.
                 """
 
         if data_lake:
