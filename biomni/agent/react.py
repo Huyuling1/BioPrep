@@ -326,24 +326,24 @@ Here is the list of available libraries with their descriptions:
         workflow = StateGraph(AgentState)
 
         # Define the two nodes we will cycle between
-        workflow.add_node("agent", call_model)
-        workflow.add_node("tools", tool_node)
+        workflow.add_node("LLM", call_model)
+        workflow.add_node("Tools", tool_node)
 
-        # Set the entrypoint as `agent`
-        workflow.set_entry_point("agent")
+        # Set the entrypoint as `LLM`
+        workflow.set_entry_point("LLM")
 
         # Add conditional edges
         workflow.add_conditional_edges(
-            "agent",
+            "LLM",
             should_continue,
             {
-                "continue": "tools",
+                "continue": "Tools",
                 "end": END,
             },
         )
 
-        # Add edge from tools back to agent
-        workflow.add_edge("tools", "agent")
+        # Add edge from Tools back to LLM
+        workflow.add_edge("Tools", "LLM")
 
         # Compile the graph
         return workflow.compile()
