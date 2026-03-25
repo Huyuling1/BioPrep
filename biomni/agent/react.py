@@ -148,9 +148,14 @@ class react:
 
         wrapped_tools = []
         for tool in tools:
-            wrapped_tool = tool
-            wrapped_tool.func = create_timed_func(tool.func, self.timeout_seconds)
-            wrapped_tools.append(wrapped_tool)
+            # run_python_repl uses a persistent namespace that breaks across subprocesses,
+            # so skip the multiprocessing timeout wrapper for it
+            if getattr(tool, "name", None) == "run_python_repl":
+                wrapped_tools.append(tool)
+            else:
+                wrapped_tool = tool
+                wrapped_tool.func = create_timed_func(tool.func, self.timeout_seconds)
+                wrapped_tools.append(wrapped_tool)
 
         return wrapped_tools
 
