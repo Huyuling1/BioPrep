@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime
 import os
 import sys
+import time
 
 from biomni.agent.react import react
 from biomni.config import default_config
@@ -54,6 +55,7 @@ def launch_clustering_preprocessing():
         print(f"\n{'='*60}")
         print(f"Task: clustering_preprocessing (ReAct agent)")
         print(f"Timestamp: {current_datetime}")
+        print(f"LLM: {default_config.llm}")
         print(f"Log file: {log_filename}")
         print(f"{'='*60}")
 
@@ -88,9 +90,17 @@ Output Sections (Strict Order):
 """
 
         agent = build_agent()
+        t_start = time.time()
         log, result = agent.go(user_query)
+        elapsed = time.time() - t_start
         print("\n[Final Answer]")
         print(result)
+        print(f"\n[Metrics]")
+        print(f"  Time elapsed : {elapsed:.1f}s")
+        print(f"  ReAct steps  : {agent.metrics['react_steps']}")
+        print(f"  Input tokens : {agent.metrics['input_tokens']}")
+        print(f"  Output tokens: {agent.metrics['output_tokens']}")
+        print(f"  Total tokens : {agent.metrics['total_tokens']}")
 
     except Exception as e:
         import traceback
@@ -119,6 +129,7 @@ def launch_data_integration(folder_name: str):
         print(f"\n{'='*60}")
         print(f"Processing single folder: {folder_name} (ReAct agent)")
         print(f"Timestamp: {current_datetime}")
+        print(f"LLM: {default_config.llm}")
         print(f"Log file: {log_filename}")
         print(f"{'='*60}")
 
@@ -134,9 +145,17 @@ Output Sections (order):
 """
 
         agent = build_agent()
+        t_start = time.time()
         log, result = agent.go(user_query)
+        elapsed = time.time() - t_start
         print("\n[Final Answer]")
         print(result)
+        print(f"\n[Metrics]")
+        print(f"  Time elapsed : {elapsed:.1f}s")
+        print(f"  ReAct steps  : {agent.metrics['react_steps']}")
+        print(f"  Input tokens : {agent.metrics['input_tokens']}")
+        print(f"  Output tokens: {agent.metrics['output_tokens']}")
+        print(f"  Total tokens : {agent.metrics['total_tokens']}")
 
     except Exception as e:
         import traceback
@@ -168,6 +187,7 @@ def launch_deconvolution_preprocessing(spatial_data_path: str, sc_reference_path
         print(f"Spatial: {spatial_data_path}")
         print(f"Reference: {sc_reference_path}")
         print(f"Timestamp: {current_datetime}")
+        print(f"LLM: {default_config.llm}")
         print(f"Log file: {log_filename}")
         print(f"{'='*60}")
 
@@ -214,9 +234,17 @@ Apply the following steps to BOTH datasets independently:
 """
 
         agent = build_agent()
+        t_start = time.time()
         log, result = agent.go(user_query)
+        elapsed = time.time() - t_start
         print("\n[Final Answer]")
         print(result)
+        print(f"\n[Metrics]")
+        print(f"  Time elapsed : {elapsed:.1f}s")
+        print(f"  ReAct steps  : {agent.metrics['react_steps']}")
+        print(f"  Input tokens : {agent.metrics['input_tokens']}")
+        print(f"  Output tokens: {agent.metrics['output_tokens']}")
+        print(f"  Total tokens : {agent.metrics['total_tokens']}")
 
     except Exception as e:
         import traceback

@@ -447,10 +447,24 @@ Here is the list of available libraries with their descriptions:
         config = {"recursion_limit": 50}
         inputs = {"messages": [("user", prompt)]}
         self.log = []
+        total_input_tokens = 0
+        total_output_tokens = 0
+        react_steps = 0
         for s in self.app.stream(inputs, stream_mode="values", config=config):
             message = s["messages"][-1]
             out = pretty_print(message)
             self.log.append(out)
+            if hasattr(message, "usage_metadata") and message.usage_metadata:
+                total_input_tokens += message.usage_metadata.get("input_tokens", 0)
+                total_output_tokens += message.usage_metadata.get("output_tokens", 0)
+            if hasattr(message, "tool_calls") and message.tool_calls:
+                react_steps += 1
+        self.metrics = {
+            "input_tokens": total_input_tokens,
+            "output_tokens": total_output_tokens,
+            "total_tokens": total_input_tokens + total_output_tokens,
+            "react_steps": react_steps,
+        }
         return self.log, s["messages"][-1].content
 
     def result_formatting(self, output_class, task_intention):
