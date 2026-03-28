@@ -207,14 +207,28 @@ def _run_reflection(state: ReflectorState) -> Dict[str, Any]:
         SystemMessage(content=build_system_prompt()),
         HumanMessage(content=json.dumps(payload))
     ]
-    
-    resp = _llm().invoke(messages)
-    parsed = safe_json_loads(str(resp.content))
 
-    # Capture token usage from this single LLM call
-    _usage = getattr(resp, "usage_metadata", None) or {}
-    _inp = _usage.get("input_tokens", 0)
-    _out = _usage.get("output_tokens", 0)
+    _inp, _out = 0, 0
+    parsed = None
+    _MAX_RETRIES = 3
+    for attempt in range(1, _MAX_RETRIES + 1):
+        resp = _llm().invoke(messages)
+        _usage = getattr(resp, "usage_metadata", None) or {}
+        _inp += _usage.get("input_tokens", 0)
+        _out += _usage.get("output_tokens", 0)
+        parsed = safe_json_loads(str(resp.content))
+        if parsed is not None:
+            break
+        print(f"[Reflector] Warning: Response is not valid JSON (attempt {attempt}/{_MAX_RETRIES})")
+        if attempt < _MAX_RETRIES:
+            messages.append(AIMessage(content=str(resp.content)))
+            messages.append(HumanMessage(content=(
+                "Your response must be valid JSON matching the schema provided. "
+                "Do NOT include markdown code fences or any text outside the JSON object. "
+                "Please regenerate with proper JSON format."
+            )))
+    if parsed is None:
+        raise ValueError("[Reflector] Failed to parse valid JSON response after all retries.")
 
     rd = parsed.get("replan_decision", {})
     replan_decision: ReflectionDecision = {
