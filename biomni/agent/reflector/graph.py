@@ -211,6 +211,11 @@ def _run_reflection(state: ReflectorState) -> Dict[str, Any]:
     resp = _llm().invoke(messages)
     parsed = safe_json_loads(str(resp.content))
 
+    # Capture token usage from this single LLM call
+    _usage = getattr(resp, "usage_metadata", None) or {}
+    _inp = _usage.get("input_tokens", 0)
+    _out = _usage.get("output_tokens", 0)
+
     rd = parsed.get("replan_decision", {})
     replan_decision: ReflectionDecision = {
         "need_replan": bool(rd.get("need_replan", False)),
@@ -227,6 +232,7 @@ def _run_reflection(state: ReflectorState) -> Dict[str, Any]:
         "improvement_suggestions": parsed.get("improvement_suggestions", []),
         "replan_decision": replan_decision,
         "scratchpad": [log_msg],
+        "token_usage": {"input_tokens": _inp, "output_tokens": _out, "total_tokens": _inp + _out},
     }
     
 def build_reflector_workflow():

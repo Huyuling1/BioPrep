@@ -5,6 +5,7 @@ import re
 import sys
 import datetime
 import atexit
+import time
 from typing import List, Dict, Any, Optional, Tuple
 
 from jupyter_client import KernelManager
@@ -272,7 +273,18 @@ def run_once(user_query: str, workspace_path: str = ".", run_logger: Optional[Ru
         )
     
     final_status = "failed"  # Default status, updated on success
-    
+    _t_start = time.time()
+    _pipeline_metrics = {"react_steps": 0, "actions": 0, "input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+
+    def _accumulate_agent_metrics(agent):
+        m = getattr(agent, "metrics", None)
+        if m:
+            _pipeline_metrics["react_steps"] += m.get("react_steps", 0)
+            _pipeline_metrics["actions"] += m.get("actions", 0)
+            _pipeline_metrics["input_tokens"] += m.get("input_tokens", 0)
+            _pipeline_metrics["output_tokens"] += m.get("output_tokens", 0)
+            _pipeline_metrics["total_tokens"] += m.get("total_tokens", 0)
+
     try:
         core_executor, core_evaluator = _build_core_agents()
         planner_app, executor_app, evaluator_app, reflector_app = _build_graphs(core_executor, core_evaluator)
@@ -351,9 +363,10 @@ def run_once(user_query: str, workspace_path: str = ".", run_logger: Optional[Ru
 
                 step_feedback = executor_state.get("step_feedback")
                 last_executor_state = executor_state
+                _accumulate_agent_metrics(core_executor)
 
                 step_feedback = _remap_feedback_indices(step_feedback, exe_to_global_idx)
-                
+
                 # Record execution to memory system
                 if _memory_manager and step_feedback:
                     _memory_manager.record_execution(
@@ -404,6 +417,7 @@ def run_once(user_query: str, workspace_path: str = ".", run_logger: Optional[Ru
 
                 step_feedback = evaluator_state.get("step_feedback")
                 last_evaluator_state = evaluator_state
+                _accumulate_agent_metrics(core_evaluator)
 
                 step_feedback = _remap_feedback_indices(step_feedback, eval_to_global_idx)
                 
@@ -466,6 +480,7 @@ def run_once(user_query: str, workspace_path: str = ".", run_logger: Optional[Ru
 
                 step_feedback = executor_state.get("step_feedback")
                 last_executor_state = executor_state
+                _accumulate_agent_metrics(core_executor)
 
                 step_feedback = _remap_feedback_indices(step_feedback, exe_to_global_idx)
                 print("[Executor] feedback:", step_feedback)
@@ -544,7 +559,13 @@ def run_once(user_query: str, workspace_path: str = ".", run_logger: Optional[Ru
             reflector_input["memory_context"] = _memory_manager.get_agent_context("Reflector", include_skills=False)
         
         reflector_state: ReflectorState = reflector_app.invoke(reflector_input)
-        
+
+        # Accumulate Reflector token usage into pipeline metrics
+        _reflector_tokens = reflector_state.get("token_usage", {})
+        _pipeline_metrics["input_tokens"] += _reflector_tokens.get("input_tokens", 0)
+        _pipeline_metrics["output_tokens"] += _reflector_tokens.get("output_tokens", 0)
+        _pipeline_metrics["total_tokens"] += _reflector_tokens.get("total_tokens", 0)
+
         # Log reflector output
         run_logger.log_reflector("Reflection Completed", {
             "global_status": reflector_state.get("global_status"),
@@ -564,8 +585,19 @@ def run_once(user_query: str, workspace_path: str = ".", run_logger: Optional[Ru
             "metrics": metrics
         })
 
-        return planner_state, last_executor_state, last_evaluator_state, reflector_state, artifacts, metrics
-    
+        _pipeline_metrics["elapsed"] = time.time() - _t_start
+        print(f"\n{'='*50}")
+        print(f"[Pipeline Metrics]")
+        print(f"  Time elapsed : {_pipeline_metrics['elapsed']:.1f}s")
+        print(f"  ReAct steps  : {_pipeline_metrics['react_steps']}")
+        print(f"  Actions      : {_pipeline_metrics['actions']}")
+        print(f"  Input tokens : {_pipeline_metrics['input_tokens']}")
+        print(f"  Output tokens: {_pipeline_metrics['output_tokens']}")
+        print(f"  Total tokens : {_pipeline_metrics['total_tokens']}")
+        print(f"{'='*50}")
+
+        return planner_state, last_executor_state, last_evaluator_state, reflector_state, artifacts, metrics, _pipeline_metrics
+
     finally:
         # Finalize memory session (consolidate and persist) - only if managing memory
         if manage_memory and _memory_manager:
@@ -666,7 +698,10 @@ def run_with_reflection(user_query: str, max_rounds: int = 3, workspace_path: st
     best_metric_value = -1.0  # Track best performance achieved
     best_metric_name: Optional[str] = None  # Which metric we're tracking
     applied_reflection_hint: Optional[str] = None
-    
+
+    _session_t_start = time.time()
+    _session_metrics = {"react_steps": 0, "actions": 0, "input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+
     # Track final state for cleanup
     final_status = "failed"
 
@@ -688,14 +723,18 @@ def run_with_reflection(user_query: str, max_rounds: int = 3, workspace_path: st
                 reflector_state,
                 artifacts,
                 metrics,
+                round_pipeline_metrics,
             ) = run_once(
-                user_query, 
-                workspace_path=workspace_path, 
+                user_query,
+                workspace_path=workspace_path,
                 run_logger=run_logger,
                 manage_kernel=False,  # Kernel is managed by run_with_reflection
                 manage_memory=False,  # Memory is managed by run_with_reflection
             )
-            
+
+            for k in ("react_steps", "actions", "input_tokens", "output_tokens", "total_tokens"):
+                _session_metrics[k] += round_pipeline_metrics.get(k, 0)
+
             # ====================================================================
             # Performance Tracking: Record this round's metrics
             # ====================================================================
@@ -775,6 +814,17 @@ def run_with_reflection(user_query: str, max_rounds: int = 3, workspace_path: st
                     "final_artifacts": artifacts,
                     "best_metric": {best_metric_name: best_metric_value} if best_metric_name else None
                 })
+                _session_elapsed = time.time() - _session_t_start
+                print(f"\n{'='*50}")
+                print(f"[Session Metrics]")
+                print(f"  Reflect rounds : {round_id}")
+                print(f"  Total time     : {_session_elapsed:.1f}s")
+                print(f"  ReAct steps    : {_session_metrics['react_steps']}")
+                print(f"  Actions        : {_session_metrics['actions']}")
+                print(f"  Input tokens   : {_session_metrics['input_tokens']}")
+                print(f"  Output tokens  : {_session_metrics['output_tokens']}")
+                print(f"  Total tokens   : {_session_metrics['total_tokens']}")
+                print(f"{'='*50}")
                 return {
                     "planner": planner_state,
                     "executor": executor_state,
@@ -785,6 +835,7 @@ def run_with_reflection(user_query: str, max_rounds: int = 3, workspace_path: st
                     "rounds": round_id,
                     "best_metric_name": best_metric_name,
                     "best_metric_value": best_metric_value,
+                    "session_metrics": {**_session_metrics, "elapsed": _session_elapsed},
                 }
 
             # ====================================================================
@@ -813,6 +864,17 @@ def run_with_reflection(user_query: str, max_rounds: int = 3, workspace_path: st
             "final_artifacts": artifacts,
             "best_metric": {best_metric_name: best_metric_value} if best_metric_name else None
         })
+        _session_elapsed = time.time() - _session_t_start
+        print(f"\n{'='*50}")
+        print(f"[Session Metrics]")
+        print(f"  Reflect rounds : {round_id}")
+        print(f"  Total time     : {_session_elapsed:.1f}s")
+        print(f"  ReAct steps    : {_session_metrics['react_steps']}")
+        print(f"  Actions        : {_session_metrics['actions']}")
+        print(f"  Input tokens   : {_session_metrics['input_tokens']}")
+        print(f"  Output tokens  : {_session_metrics['output_tokens']}")
+        print(f"  Total tokens   : {_session_metrics['total_tokens']}")
+        print(f"{'='*50}")
         return {
             "planner": planner_state,
             "executor": executor_state,
@@ -820,8 +882,10 @@ def run_with_reflection(user_query: str, max_rounds: int = 3, workspace_path: st
             "reflector": reflector_state,
             "artifacts": artifacts,
             "metrics": metrics,
+            "rounds": round_id,
             "best_metric_name": best_metric_name,
             "best_metric_value": best_metric_value,
+            "session_metrics": {**_session_metrics, "elapsed": _session_elapsed},
         }
     finally:
         # ====================================================================

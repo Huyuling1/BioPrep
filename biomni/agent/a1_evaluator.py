@@ -462,6 +462,15 @@ Each library entry includes a short description.
             messages = [SystemMessage(content=self.system_prompt)] + state["messages"]
             response = self.llm.invoke(messages)
             msg = str(response.content)
+            if not hasattr(self, "_run_metrics"):
+                self._run_metrics = {"react_steps": 0, "actions": 0, "input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+            self._run_metrics["react_steps"] += 1
+            if hasattr(response, "usage_metadata") and response.usage_metadata:
+                inp = response.usage_metadata.get("input_tokens", 0)
+                out = response.usage_metadata.get("output_tokens", 0)
+                self._run_metrics["input_tokens"] += inp
+                self._run_metrics["output_tokens"] += out
+                self._run_metrics["total_tokens"] += inp + out
 
             # 补齐缺失的结束 tag
             if "<execute>" in msg and "</execute>" not in msg:
@@ -517,6 +526,9 @@ Each library entry includes a short description.
 
             execute_match = re.search(r"<execute>(.*?)</execute>", last_message, re.DOTALL)
             if execute_match:
+                if not hasattr(self, "_run_metrics"):
+                    self._run_metrics = {"react_steps": 0, "actions": 0, "input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+                self._run_metrics["actions"] += 1
                 code = execute_match.group(1)
                 timeout = self.timeout_seconds or 600
 
@@ -750,6 +762,7 @@ Do not ask questions; only provide feedback.
         """运行完整 workflow，返回 log 与最后一个消息内容。"""
         self.critic_count = 0
         self.user_task = prompt
+        self._run_metrics = {"react_steps": 0, "actions": 0, "input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
 
         if self.use_tool_retriever:
             selected_resources_names = self._prepare_resources_for_retrieval(prompt)
@@ -771,6 +784,7 @@ Do not ask questions; only provide feedback.
             final_state = s
 
         self._conversation_state = final_state
+        self.metrics = self._run_metrics
         return self.log, message.content
 
     def go_stream(self, prompt: str) -> Generator[dict, None, None]:

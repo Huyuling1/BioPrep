@@ -450,6 +450,7 @@ Here is the list of available libraries with their descriptions:
         total_input_tokens = 0
         total_output_tokens = 0
         react_steps = 0
+        actions = 0
         for s in self.app.stream(inputs, stream_mode="values", config=config):
             message = s["messages"][-1]
             out = pretty_print(message)
@@ -459,11 +460,13 @@ Here is the list of available libraries with their descriptions:
                 total_output_tokens += message.usage_metadata.get("output_tokens", 0)
             if hasattr(message, "tool_calls") and message.tool_calls:
                 react_steps += 1
+                actions += len(message.tool_calls)
         self.metrics = {
             "input_tokens": total_input_tokens,
             "output_tokens": total_output_tokens,
             "total_tokens": total_input_tokens + total_output_tokens,
             "react_steps": react_steps,
+            "actions": actions,
         }
         return self.log, s["messages"][-1].content
 
