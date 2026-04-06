@@ -116,11 +116,11 @@ Output Sections (Strict Order):
 
 
 def launch_data_integration(folder_name: str):
-    base_path = "/home/huyuling/eva_Biomni/Biomni/raw_data"
-    merged_path = "/home/huyuling/eva_Biomni/Biomni/integrated_data_origin"
+    base_path = "/mnt/shared-storage-user/huyuling/DLPFC_raw_data"
+    merged_path = "/mnt/shared-storage-user/huyuling/DLPFC_integrated_data_origin_react"
     current_datetime = datetime.datetime.now().strftime("%Y%m%d_%H%M")
 
-    log_filename = f"{merged_path}/react_run_log_{folder_name}_{current_datetime}.txt"
+    log_filename = f"{merged_path}/run_log_{folder_name}_{current_datetime}.txt"
     logger = DualLogger(log_filename)
     original_stdout, original_stderr = sys.stdout, sys.stderr
     sys.stdout = logger
