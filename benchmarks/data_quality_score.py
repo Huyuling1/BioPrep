@@ -87,22 +87,30 @@ class ImageSTScorer:
         if 'spatial' in self.adata.uns.keys() and len(self.adata.uns['spatial']) > 0:
             st_score += 10
             self.details['st_uns_spatial_structure'] = 10
-            lib_dict = list(self.adata.uns['spatial'].values())[0] # Fetch the first library_id
             
-            # Sub-check: Images array (10 pts)
-            if 'images' in lib_dict and len(lib_dict['images']) > 0:
-                st_score += 10
-                self.details['st_uns_images'] = 10
+            # 安全提取：检查里面到底是不是字典
+            lib_dict = list(self.adata.uns['spatial'].values())[0] 
+            
+            if isinstance(lib_dict, dict):
+                # Sub-check: Images array (10 pts)
+                if 'images' in lib_dict and len(lib_dict['images']) > 0:
+                    st_score += 10
+                    self.details['st_uns_images'] = 10
+                else:
+                    self.feedback.append("ST: Missing 'images' (hires/lowres) in uns['spatial'].")
+                    self.details['st_uns_images'] = 0
+                    
+                # Sub-check: Scalefactors (10 pts)
+                if 'scalefactors' in lib_dict and len(lib_dict['scalefactors']) > 0:
+                    st_score += 10
+                    self.details['st_uns_scalefactors'] = 10
+                else:
+                    self.feedback.append("ST: Missing 'scalefactors' in uns['spatial'].")
+                    self.details['st_uns_scalefactors'] = 0
             else:
-                self.feedback.append("ST: Missing 'images' (hires/lowres) in uns['spatial'].")
+                # 抓到 ReAct 搞破坏：里面根本不是字典！
+                self.feedback.append(f"ST: Corrupted data in uns['spatial'] (Expected dict, got {type(lib_dict).__name__}).")
                 self.details['st_uns_images'] = 0
-                
-            # Sub-check: Scalefactors (10 pts)
-            if 'scalefactors' in lib_dict and len(lib_dict['scalefactors']) > 0:
-                st_score += 10
-                self.details['st_uns_scalefactors'] = 10
-            else:
-                self.feedback.append("ST: Missing 'scalefactors' in uns['spatial'].")
                 self.details['st_uns_scalefactors'] = 0
         else:
             self.feedback.append("ST: Missing entire 'spatial' metadata dictionary in uns.")
@@ -280,16 +288,16 @@ def run_comparative_benchmark(agent_dirs: dict, raw_base_dir: str, output_csv: s
 if __name__ == "__main__":
     # Define agent output directories
     my_agent_dirs = {
-        "BioPrep_MultiAgent": "DLPFC_integrated_data_origin_BioPrep",
-        "ReAct_SingleAgent": "DLPFC_integrated_data_origin_react"
+        "BioPrep_MultiAgent": "/mnt/shared-storage-user/huyuling/DLPFC_integrated_data_origin_BioPrep",
+        "ReAct_SingleAgent": "/mnt/shared-storage-user/huyuling/DLPFC_integrated_data_origin_react"
     }
     
     # Define ground truth raw data directory
-    my_raw_dir = "DLPFC_raw_data"
+    my_raw_dir = "/mnt/shared-storage-user/huyuling/DLPFC_raw_data"
     
     # Execute the benchmarking pipeline
     df_details, df_summary = run_comparative_benchmark(
         agent_dirs=my_agent_dirs,
         raw_base_dir=my_raw_dir,
-        output_csv="ST_Integration_Benchmark_Results.csv"
+        output_csv="/home/huyuling/BioPrep/ST_Integration_Benchmark_Results.csv"
     )
